@@ -26,6 +26,7 @@ import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.TIPO_ESCALA_ROTACAO
 import pt.haconnect.predit.domain.calc.diasProjetadosPara
 import pt.haconnect.predit.domain.importacao.AcaoImportacaoDia
+import pt.haconnect.predit.domain.importacao.CODIGO_SEM_HORARIO
 import pt.haconnect.predit.domain.importacao.DestinoCodigo
 import pt.haconnect.predit.domain.importacao.DiaRevisao
 import pt.haconnect.predit.domain.importacao.LeitorMhtml
@@ -102,6 +103,13 @@ data class ImportacaoUiState(
     val soAPartirDeHoje: Boolean = true,
     /** O código cujo seletor está aberto, se algum. */
     val codigoAEscolher: String? = null,
+    /**
+     * O dia do código que está aberto no seletor.
+     *
+     * Um dia sem horário ([CODIGO_SEM_HORARIO]) não tem um código do portal, só a data: a resposta
+     * vale para **este** dia e não pode ser aplicada aos outros dias sem horário do ficheiro.
+     */
+    val diaAEscolher: Long? = null,
     /** Há dias marcados com registo do utilizador: perguntar antes de os substituir. */
     val pedirConfirmacaoManual: Boolean = false,
     /** O dia de hoje em epochDay: a fronteira dos dias que vêm desmarcados. */
@@ -163,7 +171,9 @@ class ImportacaoViewModel(
                     nomeFicheiro = null,
                     revisao = emptyList(),
                     avisosPortal = emptyList(),
-                    avisosSubstituicao = emptyList()
+                    avisosSubstituicao = emptyList(),
+                    codigoAEscolher = null,
+                    diaAEscolher = null
                 )
             }
             try {
@@ -190,6 +200,10 @@ class ImportacaoViewModel(
         val hoje = LocalDate.now().toEpochDay()
         val revisao = montarRevisao(leitura, tipos, hoje)
 
+        // Um dia que o ficheiro não identificou (só a duração) não pode ser importado sem resposta:
+        // o seletor abre-se no primeiro desses dias que a lista está a mostrar.
+        val semHorario = primeiroDiaSemHorario(revisao, _uiState.value.soAPartirDeHoje, hoje)
+
         _uiState.update {
             it.copy(
                 aCarregar = false,
@@ -199,9 +213,27 @@ class ImportacaoViewModel(
                 revisao = revisao,
                 avisosPortal = leitura.avisos,
                 plano = planoDaRevisao(revisao, tipos),
-                hoje = hoje
+                hoje = hoje,
+                codigoAEscolher = semHorario?.dia?.codigo,
+                diaAEscolher = semHorario?.epochDay
             )
         }
+    }
+
+    /**
+     * O primeiro dia sem horário por responder.
+     *
+     * Só conta com os dias que a lista está a mostrar: abrir o seletor para um dia escondido pelo
+     * filtro "Mostrar só a partir de hoje" era pedir uma resposta a uma linha que não se vê.
+     */
+    private fun primeiroDiaSemHorario(
+        revisao: List<DiaRevisao>,
+        soAPartirDeHoje: Boolean,
+        hoje: Long
+    ): DiaRevisao? = revisao.firstOrNull { linha ->
+        linha.dia.codigo == CODIGO_SEM_HORARIO &&
+            linha.escolha == null &&
+            (!soAPartirDeHoje || linha.epochDay >= hoje)
     }
 
     /**
@@ -222,7 +254,10 @@ class ImportacaoViewModel(
                     nomeFicheiro = null,
                     revisao = emptyList(),
                     avisosPortal = emptyList(),
-                    avisosSubstituicao = emptyList()
+                    avisosSubstituicao = emptyList(),
+                    // Um seletor aberto da importação anterior não sobrevive a um ficheiro novo.
+                    codigoAEscolher = null,
+                    diaAEscolher = null
                 )
             }
             try {
@@ -291,13 +326,13 @@ class ImportacaoViewModel(
         _uiState.update { it.copy(soAPartirDeHoje = mostrarSoAPartirDeHoje) }
     }
 
-    /** Abre o seletor "O código FFERIAS corresponde a…". */
-    fun abrirEscolhaCodigo(codigo: String) {
-        _uiState.update { it.copy(codigoAEscolher = codigo) }
+    /** Abre o seletor "O código FFERIAS corresponde a…" para o dia indicado. */
+    fun abrirEscolhaCodigo(codigo: String, epochDay: Long) {
+        _uiState.update { it.copy(codigoAEscolher = codigo, diaAEscolher = epochDay) }
     }
 
     fun fecharEscolhaCodigo() {
-        _uiState.update { it.copy(codigoAEscolher = null) }
+        _uiState.update { it.copy(codigoAEscolher = null, diaAEscolher = null) }
     }
 
     /**
@@ -306,11 +341,22 @@ class ImportacaoViewModel(
      * Aplica-se a todos os dias com esse código (o FFERIAS do mês inteiro é a mesma coisa), marca-os
      * por omissão — um código sem correspondência fica desmarcado — e fica guardada no DataStore,
      * para a importação seguinte não voltar a perguntar.
+     *
+     * Um dia sem horário ([CODIGO_SEM_HORARIO]) é a exceção: não tem código nenhum do portal, só a
+     * duração, e o dia seguinte sem horário pode ser outra coisa. A resposta vale só para o dia que
+     * estava aberto, não se guarda no DataStore, e o seletor passa ao dia seguinte por responder.
      */
     fun escolherDestino(codigo: String, destino: DestinoCodigo) {
+        val diaAberto = _uiState.value.diaAEscolher
+        val semHorario = codigo == CODIGO_SEM_HORARIO
         _uiState.update { estado ->
             val revisao = estado.revisao.map { linha ->
-                if (linha.dia.codigo != codigo) return@map linha
+                val eODia = if (semHorario) {
+                    linha.epochDay == diaAberto && linha.dia.codigo == codigo
+                } else {
+                    linha.dia.codigo == codigo
+                }
+                if (!eODia) return@map linha
                 linha.copy(
                     escolha = destino,
                     // Um dia passado que o utilizador já tinha marcado à mão fica marcado.
@@ -321,9 +367,25 @@ class ImportacaoViewModel(
                     }
                 )
             }
-            atualizarPlano(estado.copy(revisao = revisao, codigoAEscolher = null))
+            val seguinte = if (semHorario) {
+                primeiroDiaSemHorario(revisao, estado.soAPartirDeHoje, estado.hoje)
+            } else {
+                null
+            }
+            atualizarPlano(
+                estado.copy(
+                    revisao = revisao,
+                    codigoAEscolher = seguinte?.dia?.codigo,
+                    diaAEscolher = seguinte?.epochDay
+                )
+            )
         }
-        viewModelScope.launch { codigosStore.guardar(codigo, destino) }
+
+        // O dia sem horário não tem um código com significado: a resposta não serve para a
+        // importação seguinte, que tem de voltar a perguntar.
+        if (!semHorario) {
+            viewModelScope.launch { codigosStore.guardar(codigo, destino) }
+        }
     }
 
     /**

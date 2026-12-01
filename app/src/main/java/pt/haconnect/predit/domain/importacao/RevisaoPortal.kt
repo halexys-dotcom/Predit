@@ -154,7 +154,16 @@ fun ditoDoPortal(dia: DiaPortal): String = when (dia.tipo) {
 
     TipoDiaPortal.FOLGA -> "Folga"
     TipoDiaPortal.NAO_PUBLICADO -> "Não publicado"
-    TipoDiaPortal.CODIGO -> dia.codigo ?: "Código sem texto"
+    // Um dia que o ficheiro não identifica: o código interno (`DESCONHECIDO`) não dizia nada a
+    // ninguém — o que se sabe do dia é a duração que o ficheiro trouxe.
+    TipoDiaPortal.CODIGO -> when (val texto = dia.codigo) {
+        null -> "Código sem texto"
+        CODIGO_SEM_HORARIO -> "Sem horário" +
+            (dia.duracaoMin ?: dia.horasDiaMin).takeIf { it > 0 }
+                ?.let { " · ${formatarHoraMin(it)}" }.orEmpty()
+
+        else -> texto
+    }
 }
 
 /** Um dia do ecrã de revisão: o que o portal diz, o que já estava previsto, e o que se faz dele. */

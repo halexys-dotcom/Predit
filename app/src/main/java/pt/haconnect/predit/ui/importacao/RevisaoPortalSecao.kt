@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import pt.haconnect.predit.domain.importacao.CODIGO_SEM_HORARIO
 import pt.haconnect.predit.domain.importacao.DestinoCodigo
 import pt.haconnect.predit.domain.importacao.DiaRevisao
 import pt.haconnect.predit.domain.importacao.TipoDiaPortal
@@ -55,6 +56,9 @@ import java.util.Locale
  * dois temas. A cor cheia fica no selo da abreviatura, para ninguém ter de adivinhar qual é.
  */
 private const val ALFA_FUNDO_DO_TIPO = 0.22f
+
+/** `30/11`: a data no título do seletor de um dia sem horário. */
+private val FORMATO_DIA_MES: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
 
 /**
  * TODO-AJUDA: o nome do item do menu do Chrome no telemóvel que guarda a página como `.mht`.
@@ -121,7 +125,7 @@ fun RevisaoPortalSecao(
     estado: ImportacaoUiState,
     onAlternarDia: (Long) -> Unit,
     onDefinirFiltroHoje: (Boolean) -> Unit,
-    onAbrirCodigo: (String) -> Unit,
+    onAbrirCodigo: (String, Long) -> Unit,
     onFecharCodigo: () -> Unit,
     onEscolherDestino: (String, DestinoCodigo) -> Unit
 ) {
@@ -212,6 +216,9 @@ fun RevisaoPortalSecao(
     if (codigoAberto != null) {
         DialogoEscolhaCodigo(
             codigo = codigoAberto,
+            // Um dia sem horário pergunta-se pelo dia ("O dia 30/11 não tem horário"), e não por um
+            // código que só existe dentro da app.
+            data = estado.diaAEscolher?.let(LocalDate::ofEpochDay),
             tipos = estado.tiposTurno,
             onEscolher = { destino -> onEscolherDestino(codigoAberto, destino) },
             onFechar = onFecharCodigo
@@ -235,7 +242,7 @@ private fun LinhaDiaRevisao(
     tipos: List<TipoTurno>,
     formatterData: DateTimeFormatter,
     onAlternarDia: (Long) -> Unit,
-    onAbrirCodigo: (String) -> Unit
+    onAbrirCodigo: (String, Long) -> Unit
 ) {
     val tipo = tipoDoDiaDeRevisao(linha, tipos)
     // Um código sem tipo é um pedido de resposta (ainda por mapear, ou mapeado para um tipo que já
@@ -331,7 +338,7 @@ private fun LinhaDiaRevisao(
             val codigo = linha.dia.codigo
             if (codigo != null) {
                 TextButton(
-                    onClick = { onAbrirCodigo(codigo) },
+                    onClick = { onAbrirCodigo(codigo, linha.epochDay) },
                     modifier = Modifier.padding(start = 4.dp)
                 ) {
                     Text(
@@ -347,16 +354,30 @@ private fun LinhaDiaRevisao(
 /**
  * O que o código quer dizer, na linha do dia: a pergunta enquanto não tiver resposta, a
  * correspondência depois.
+ *
+ * Um dia sem horário ([CODIGO_SEM_HORARIO]) não tem um código do portal para mostrar: a linha
+ * pergunta pelo dia e a resposta aparece como "Sem horário → Férias".
  */
 private fun textoDoCodigo(
     codigo: String,
     escolha: DestinoCodigo?,
     tipos: List<TipoTurno>
-): String = when (escolha) {
-    null -> "O código $codigo corresponde a…"
-    DestinoCodigo.Ignorar -> "$codigo → ignorar"
-    is DestinoCodigo.Tipo ->
-        "$codigo → " + (rotuloDoTipo(tipos, escolha.tipoTurnoId) ?: "tipo apagado")
+): String {
+    if (codigo == CODIGO_SEM_HORARIO) {
+        return when (escolha) {
+            null -> "Este dia não tem horário. Diz o que é…"
+            DestinoCodigo.Ignorar -> "Sem horário → não entra na escala"
+            is DestinoCodigo.Tipo ->
+                "Sem horário → " + (rotuloDoTipo(tipos, escolha.tipoTurnoId) ?: "tipo apagado")
+        }
+    }
+
+    return when (escolha) {
+        null -> "O código $codigo corresponde a…"
+        DestinoCodigo.Ignorar -> "$codigo → ignorar"
+        is DestinoCodigo.Tipo ->
+            "$codigo → " + (rotuloDoTipo(tipos, escolha.tipoTurnoId) ?: "tipo apagado")
+    }
 }
 
 /**
@@ -367,26 +388,50 @@ private fun textoDoCodigo(
  * um tipo novo vê-o nesta lista sem ninguém tocar no código. Cada opção mostra o círculo com a cor do
  * tipo: é a cor que o cartão do dia vai passar a ter no momento em que ele escolher.
  *
+ * Serve as duas perguntas da revisão: o código de uma página do portal (`FFERIAS`) e um dia que o
+ * ficheiro não identificou ([CODIGO_SEM_HORARIO]) — esse pergunta-se pela data, porque não há código
+ * nenhum para mostrar ao utilizador.
+ *
  * Só os tipos ativos se oferecem — é a mesma regra do editor de ausências, e é também o que evita um
  * dia mapeado para um tipo desativado, que o calendário pinta de cinzento.
  */
 @Composable
 private fun DialogoEscolhaCodigo(
     codigo: String,
+    data: LocalDate?,
     tipos: List<TipoTurno>,
     onEscolher: (DestinoCodigo) -> Unit,
     onFechar: () -> Unit
 ) {
     val ausencias = tipos.filter { it.ativo && it.categoria != CategoriaTurno.TRABALHO }
+    val semHorario = codigo == CODIGO_SEM_HORARIO
 
     AlertDialog(
         onDismissRequest = onFechar,
-        title = { Text("O código $codigo corresponde a…") },
+        title = {
+            Text(
+                if (semHorario && data != null) {
+                    "O dia ${data.format(FORMATO_DIA_MES)} não tem horário. A que corresponde?"
+                } else {
+                    "O código $codigo corresponde a…"
+                }
+            )
+        },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
+                if (semHorario) {
+                    Text(
+                        text = "O ficheiro traz a duração deste dia mas não o horário nem o código. " +
+                            "A resposta vale só para este dia — o dia seguinte sem horário " +
+                            "volta a ser perguntado.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                }
                 ausencias.forEach { tipo ->
                     TextButton(
                         onClick = { onEscolher(DestinoCodigo.Tipo(tipo.id)) },

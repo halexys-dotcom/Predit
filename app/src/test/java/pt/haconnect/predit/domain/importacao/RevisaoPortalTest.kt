@@ -471,5 +471,55 @@ class RevisaoPortalTest {
         assertFalse("o cartão fica sem o sinal ≠", dia.diferenca)
         assertEquals("o portal e a escala dizem o mesmo", dia.previsao.descricao, dia.ditoPortal)
     }
+
+    /**
+     * O dia que o ficheiro não identifica (só a duração, sem horário nem código), como o 30/11 do
+     * PDF de novembro do Planete Pocket.
+     *
+     * A revisão mostra o que se sabe do dia — a duração — e não o código interno; enquanto ninguém
+     * responder o dia não entra, e a resposta grave-o na tabela das ausências (ou como folga, ou
+     * ignorado), como qualquer outro código.
+     */
+    @Test
+    fun `T19 - um dia sem horario pergunta-se pelo dia e entra como ausencia`() {
+        val semHorario = DiaPortal(
+            data = LocalDate.of(2026, 11, 30),
+            horasDiaMin = 8 * 60,
+            tipo = TipoDiaPortal.CODIGO,
+            duracaoMin = 8 * 60,
+            codigo = CODIGO_SEM_HORARIO
+        )
+
+        assertEquals(
+            "o dia mostra a duração, não o código interno",
+            "Sem horário · 08:00",
+            ditoDoPortal(semHorario)
+        )
+        assertFalse("ninguém disse ainda o que é", entraPorOmissao(semHorario, null, hoje))
+
+        val revisao = revisaoDoPortal(
+            leitura = LeituraPortal(listOf(semHorario)),
+            previsoes = emptyMap(),
+            registos = emptyMap(),
+            codigos = emptyMap(),
+            hoje = hoje
+        )
+
+        val linha = revisao.single()
+        assertNull(linha.escolha)
+        assertFalse("o dia fica à espera da resposta", linha.incluido)
+        assertNull("sem resposta não há cor de tipo", tipoDoDiaDeRevisao(linha, tipos))
+
+        // As respostas do seletor: Férias/Baixa (ausência), Folga, e Ignorar.
+        assertEquals(
+            "a resposta grava uma linha da tabela das ausências",
+            ferias.id,
+            diaImportadoDe(semHorario, DestinoCodigo.Tipo(ferias.id), tipos)?.tipoAusenciaId
+        )
+        val comoFolga = diaImportadoDe(semHorario, DestinoCodigo.Tipo(folga.id), tipos)!!
+        assertNull("uma folga não é uma ausência", comoFolga.tipoAusenciaId)
+        assertEquals(0, comoFolga.duracaoMin)
+        assertNull("ignorar não grava nada", diaImportadoDe(semHorario, DestinoCodigo.Ignorar, tipos))
+    }
 }
 

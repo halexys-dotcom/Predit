@@ -97,4 +97,34 @@ class PdfTabelaParserTest {
         val leitura = lerTabelaPdf(texto)!!
         assertTrue(leitura.dias.all { it.tipo == TipoDiaPortal.FOLGA })
     }
+
+    /**
+     * O dia 30/11/2026 do PDF de novembro: a página do Planete Pocket diz `FFERIAS`, mas o PDF sai
+     * com a duração (`08:00`) e as colunas `Début`, `Fin` e `Code absence` vazias.
+     *
+     * Antes este dia era descartado com um aviso e desaparecia da importação. Agora entra na revisão
+     * como um código por dizer, para o utilizador responder o que é.
+     */
+    @Test
+    fun `duracao sem horario nem codigo entra como codigo por dizer`() {
+        val texto = """
+            DA SILVA Joao Pedro
+            sem Jour Date Nom Prénom Début vacation Fin vacation Durée Tâche Code absence Remarque
+            48
+            dimanche 29/11/2026 DA SILVA Joao Pedro 12:00 20:00 08:00 LIS CC - ES
+            lundi 30/11/2026 DA SILVA Joao Pedro 08:00
+        """.trimIndent()
+
+        val leitura = lerTabelaPdf(texto)!!
+        val dia = leitura.dia("2026-11-30")
+
+        assertEquals(TipoDiaPortal.CODIGO, dia.tipo)
+        assertEquals(CODIGO_SEM_HORARIO, dia.codigo)
+        assertEquals(8 * 60, dia.duracaoMin)
+        assertNull(dia.inicioMin)
+        assertNull(dia.fimMin)
+        // O cartão do dia mostra o que se sabe dele, e não o código interno.
+        assertEquals("Sem horário · 08:00", ditoDoPortal(dia))
+        assertTrue("o dia entrou na revisão: não vai para os avisos", leitura.avisos.isEmpty())
+    }
 }

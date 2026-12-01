@@ -22,6 +22,18 @@ enum class TipoDiaPortal {
 }
 
 /**
+ * O código que fica no lugar de um dia que o ficheiro não identifica.
+ *
+ * O PDF do Planete Pocket traz a duração do dia mas nem sempre traz o horário (`Début`/`Fin`) nem o
+ * `Code absence`: a página do portal diz `FFERIAS` e o PDF sai só com `08:00`. O dia não se pode
+ * perder — entra na revisão com este código, para o utilizador dizer o que é.
+ *
+ * Não é um código do portal e nunca se guarda a correspondência dele: o dia seguinte sem horário pode
+ * ser outra coisa (o 30/11 é Férias, o 15 pode ser Baixa), por isso a pergunta faz-se dia a dia.
+ */
+const val CODIGO_SEM_HORARIO = "DESCONHECIDO"
+
+/**
  * O estado do dia tal como o portal o pinta.
  *
  * `date_rouge` é um dia passado, `date_vert` é hoje e `date_bleu` é futuro. É informação guardada

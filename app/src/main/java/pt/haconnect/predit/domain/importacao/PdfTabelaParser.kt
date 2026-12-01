@@ -1,5 +1,6 @@
 package pt.haconnect.predit.domain.importacao
 
+import pt.haconnect.predit.domain.calc.formatarHoraMin
 import pt.haconnect.predit.domain.calc.normalizarPosto
 import java.time.LocalDate
 
@@ -19,7 +20,10 @@ import java.time.LocalDate
  * - `HH:MM HH:MM HH:MM` é um turno (início, fim, duração) e o texto que se segue é a tarefa (posto);
  * - `Off` sem mais nada é folga;
  * - qualquer outro texto (`FFERIAS`, na coluna "Code absence") é um código, para o utilizador
- *   associar a um tipo como na página do portal.
+ *   associar a um tipo como na página do portal;
+ * - `HH:MM` sozinho é a duração de um dia que o PDF não identificou — as colunas `Début`/`Fin` e o
+ *   `Code absence` saem vazias (o Planete Pocket escreve `FFERIAS` na página e não no PDF). Fica com
+ *   [CODIGO_SEM_HORARIO], para o utilizador responder na revisão, em vez de desaparecer.
  *
  * O resultado é uma [LeituraPortal], para o PDF passar pela mesma revisão que a página do portal.
  *
@@ -127,9 +131,27 @@ private fun diaDaLinha(data: LocalDate, resto: String): DiaPortal? {
     val palavras = resto.split(ESPACOS).filter { it.isNotEmpty() && !HORA.matches(it) }
     val temOff = palavras.any { it.equals("Off", ignoreCase = true) }
     val codigo = palavras.filterNot { it.equals("Off", ignoreCase = true) }.joinToString(" ")
+    // A única hora que sobra quando não há turno é a coluna `Durée`. Com uma duração e sem horário
+    // nem código, o PDF não diz o que o dia é (o Planete Pocket escreve `FFERIAS` só na página):
+    // o dia entra como código por dizer, para o utilizador responder na revisão.
+    val duracaoSemHorario = HORA.find(resto)?.value?.let(::minutosDeHora) ?: 0
     return when {
         codigo.isNotEmpty() -> base.copy(codigo = codigo)
         temOff -> base.copy(tipo = TipoDiaPortal.FOLGA)
+        duracaoSemHorario > 0 -> base.copy(
+            codigo = CODIGO_SEM_HORARIO,
+            horasDiaMin = duracaoSemHorario,
+            duracaoMin = duracaoSemHorario,
+            aviso = "o PDF só traz a duração (${formatarHoraMin(duracaoSemHorario)}), " +
+                "sem horário nem código"
+        )
+
         else -> null
     }
+}
+
+/** `08:00` em minutos desde a meia-noite. */
+private fun minutosDeHora(hora: String): Int {
+    val partes = hora.split(":")
+    return partes[0].toInt() * 60 + partes[1].toInt()
 }
