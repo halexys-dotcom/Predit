@@ -1,7 +1,7 @@
 {
-  "versionCode": 32,
-  "versionName": "2.3.0",
+  "versionCode": 33,
+  "versionName": "2.4.0",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.3.0/app-github-release.apk",
-  "changelog": "Importação da escala diretamente da página do portal ICTS: guardas a página no Chrome como ficheiro .mht e a app lê a tabela — sem login no portal e sem transcrever nada à mão. O ecrã de importação compara, dia a dia, o que o portal publica com o que a escala previa, assinala os dias que mudaram e pinta cada dia com a cor do tipo de turno do catálogo. Os códigos do portal (por exemplo FFERIAS e OFF) ficam associados aos teus tipos e entram na escala com a cor certa. No calendário, o chip do dia de hoje deixa de perder a cor do tipo, e uma ausência (Férias, Baixa, Folga) passa a mandar sempre sobre o turno vindo do PDF. Duas correções: uma ausência importada deixa de deixar o turno do PDF a aparecer no mesmo dia, e um dia que registaste à mão deixa de ser substituído sem confirmação."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.4.0/app-github-release.apk",
+  "changelog": "Novo importador para PDFs da Planete Pocket, leitura de página .mht do portal ICTS, proteção de postos ao importar ficheiros sem detalhes e mapeamento de dias sem horário."
 }
