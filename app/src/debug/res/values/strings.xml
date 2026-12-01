@@ -1,0 +1,9 @@
+<resources>
+    <!--
+      A versão debug convive no telemóvel com a que veio da Play Store, e as duas usam o mesmo
+      @string/app_name: sem este override apareciam ambas como "Predit" no launcher e não havia
+      forma de saber qual se estava a abrir — o ecrã Mais parecia "perder" entradas que só
+      existiam na outra. O sufixo vive só no buildType debug; a release não é tocada.
+    -->
+    <string name="app_name">Predit Debug</string>
+</resources>
