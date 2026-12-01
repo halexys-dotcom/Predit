@@ -34,7 +34,7 @@ import pt.haconnect.predit.domain.importacao.PlanoImportado
 import pt.haconnect.predit.domain.importacao.decidirImportacaoDia
 import pt.haconnect.predit.domain.importacao.decidirImportacaoPortalDia
 import pt.haconnect.predit.domain.importacao.diaManualComPrevistoDoPdf
-import pt.haconnect.predit.domain.importacao.diaRealDoPdf
+import pt.haconnect.predit.domain.importacao.diaRealDaImportacao
 import pt.haconnect.predit.domain.importacao.diasNoMes
 import pt.haconnect.predit.domain.importacao.entraPorOmissao
 import pt.haconnect.predit.domain.importacao.lerPlanetePocket
@@ -414,7 +414,9 @@ class ImportacaoViewModel(
                     when (acao) {
                         AcaoImportacaoDia.INSERIR, AcaoImportacaoDia.ATUALIZAR -> {
                             // Fase 29: grava as horas da escala também nas colunas previstas.
-                            diaRealRepository.guardar(diaRealDoPdf(diaImp, existente?.id ?: 0L))
+                            // A página do portal não tem postos: o posto que o dia já tinha fica,
+                            // desde que seja o mesmo turno (ver `postoQueSobrevive`).
+                            diaRealRepository.guardar(diaRealDaImportacao(diaImp, existente))
                             contagemImportados++
                         }
                         AcaoImportacaoDia.MANTER_MANUAL -> {

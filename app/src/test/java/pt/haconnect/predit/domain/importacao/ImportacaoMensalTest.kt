@@ -144,6 +144,136 @@ class ImportacaoMensalTest {
         assertEquals(0, diasNoMes(emptyList(), YearMonth.of(2026, 12)).size)
     }
 
+    /**
+     * O mesmo dia importado duas vezes: o PDF traz o posto, a página do Planete Pocket não.
+     *
+     * Importar a página depois do PDF apagava os postos do mês — o dia ficava com as mesmas horas e
+     * voltava a ser um turno anónimo. O posto do dia gravado fica quando o turno é o mesmo.
+     */
+    @Test
+    fun `7 - um turno igual sem posto na pagina mantem o posto ja gravado`() {
+        val existente = DiaReal(
+            id = 7L,
+            data = 20697L,
+            tipoTurnoId = null,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            origem = "PDF",
+            posto = "CC ES",
+            previstoInicioMin = 12 * 60,
+            previstoFimMin = 20 * 60,
+            previstoPausaMin = 0
+        )
+        val daPagina = DiaImportado(
+            epochDay = 20697L,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            duracaoMin = 480,
+            posto = null
+        )
+
+        val gravado = diaRealDaImportacao(daPagina, existente)
+
+        assertEquals("a linha é a mesma, não uma nova", 7L, gravado.id)
+        assertEquals("CC ES", gravado.posto)
+        assertEquals(12 * 60, gravado.inicioMin)
+        assertEquals(20 * 60, gravado.fimMin)
+        assertEquals("o previsto acompanha a importação", 12 * 60, gravado.previstoInicioMin)
+        assertEquals(20 * 60, gravado.previstoFimMin)
+    }
+
+    @Test
+    fun `8 - com horas diferentes o dia e substituido e fica sem posto`() {
+        val existente = DiaReal(
+            id = 7L,
+            data = 20697L,
+            tipoTurnoId = null,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            origem = "PDF",
+            posto = "CC ES"
+        )
+        val daPagina = DiaImportado(
+            epochDay = 20697L,
+            inicioMin = 13 * 60,
+            fimMin = 21 * 60,
+            pausaMin = 0,
+            duracaoMin = 480,
+            posto = null
+        )
+
+        val gravado = diaRealDaImportacao(daPagina, existente)
+
+        assertEquals("é outro turno: as horas novas mandam", 13 * 60, gravado.inicioMin)
+        assertEquals(21 * 60, gravado.fimMin)
+        assertEquals("o posto do turno antigo não pertence a este", null, gravado.posto)
+    }
+
+    @Test
+    fun `9 - quando a pagina traz posto e ele que manda`() {
+        val existente = DiaReal(
+            id = 7L,
+            data = 20697L,
+            tipoTurnoId = null,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            origem = "PDF",
+            posto = "CC ES"
+        )
+        val daPagina = DiaImportado(
+            epochDay = 20697L,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            duracaoMin = 480,
+            posto = "P1 ES"
+        )
+
+        assertEquals("P1 ES", diaRealDaImportacao(daPagina, existente).posto)
+    }
+
+    @Test
+    fun `10 - uma folga gravada nao cede posto a um turno novo`() {
+        val folgaGravada = DiaReal(
+            id = 9L,
+            data = 20697L,
+            tipoTurnoId = null,
+            inicioMin = 0,
+            fimMin = 0,
+            pausaMin = 0,
+            origem = "PDF"
+        )
+        val turno = DiaImportado(
+            epochDay = 20697L,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            duracaoMin = 480,
+            posto = null
+        )
+
+        val gravado = diaRealDaImportacao(turno, folgaGravada)
+
+        assertEquals(12 * 60, gravado.inicioMin)
+        assertEquals(20 * 60, gravado.fimMin)
+        assertEquals("a folga não tinha posto nenhum para dar", null, gravado.posto)
+
+        // E um dia a zero horas nunca é o "mesmo turno", mesmo que tenha um posto antigo guardado.
+        val folgaComPosto = folgaGravada.copy(posto = "CC ES")
+        val folgaDaPagina = DiaImportado(
+            epochDay = 20697L,
+            inicioMin = 0,
+            fimMin = 0,
+            pausaMin = 0,
+            duracaoMin = 0
+        )
+        assertEquals(null, diaRealDaImportacao(folgaDaPagina, folgaComPosto).posto)
+    }
+
     private fun diaImportado(ano: Int, mes: Int, dia: Int) = DiaImportado(
         epochDay = epochDay(ano, mes, dia),
         inicioMin = 780,

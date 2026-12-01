@@ -430,5 +430,46 @@ class RevisaoPortalTest {
             .copy(escolha = DestinoCodigo.Tipo(99))
         assertNull("o tipo já não existe na base de dados", tipoDoDiaDeRevisao(tipoApagado, tipos))
     }
+
+    /**
+     * A página do Planete Pocket repete o turno que o PDF já tinha importado, sem postos.
+     *
+     * Não é uma alteração da escala: as horas são as mesmas e o posto não é coisa que a página saiba
+     * dizer. O cartão fica sem o sinal `≠`, as duas colunas dizem o mesmo, e o dia conta como igual
+     * à escala — o posto é que fica (ver `postoQueSobrevive`).
+     */
+    @Test
+    fun `T18 - a pagina sem postos com as mesmas horas nao e uma diferenca`() {
+        val doPdf = DiaReal(
+            data = hoje,
+            tipoTurnoId = null,
+            inicioMin = 12 * 60,
+            fimMin = 20 * 60,
+            pausaMin = 0,
+            origem = "PDF",
+            posto = "CC ES",
+            previstoInicioMin = 12 * 60,
+            previstoFimMin = 20 * 60,
+            previstoPausaMin = 0
+        )
+        val daPagina = turno("2026-11-30", 12 * 60, 20 * 60, 480)
+
+        val previsao = previsaoDoDia(doPdf, null, tipos)
+        assertEquals("Turno 12:00–20:00", ditoDoPortal(daPagina))
+        assertEquals("Turno 12:00–20:00", previsao.descricao)
+        assertFalse(portalDiferenteDaPrevisao(daPagina, previsao))
+
+        val revisao = revisaoDoPortal(
+            leitura = LeituraPortal(listOf(daPagina)),
+            previsoes = mapOf(hoje to previsao),
+            registos = mapOf(hoje to doPdf),
+            codigos = emptyMap(),
+            hoje = hoje
+        )
+
+        val dia = revisao.single()
+        assertFalse("o cartão fica sem o sinal ≠", dia.diferenca)
+        assertEquals("o portal e a escala dizem o mesmo", dia.previsao.descricao, dia.ditoPortal)
+    }
 }
 

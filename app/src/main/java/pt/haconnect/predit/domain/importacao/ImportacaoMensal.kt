@@ -1,5 +1,6 @@
 package pt.haconnect.predit.domain.importacao
 
+import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.model.DiaReal
 import java.time.LocalDate
 import java.time.YearMonth
@@ -63,6 +64,50 @@ fun diaRealDoPdf(diaImportado: DiaImportado, id: Long = 0L): DiaReal = DiaReal(
     previstoFimMin = diaImportado.fimMin,
     previstoPausaMin = diaImportado.pausaMin
 )
+
+/**
+ * O posto que a importação não pode apagar: o do dia já gravado, quando o dia que chega não traz
+ * nenhum.
+ *
+ * A página do Planete Pocket é um calendário de turnos: diz as horas e mais nada. O PDF diz as horas
+ * **e** o posto (`CC ES`, `P1 ES`). Importar a página depois do PDF apagava os postos do mês inteiro
+ * — os dias ficavam com as mesmas horas, mas voltavam a ser um turno anónimo.
+ *
+ * A herança é restrita de propósito: só vale quando o dia que chega é um turno **sem** posto e o dia
+ * gravado é um turno com o **mesmo início e o mesmo fim** e já tem posto. Aí a página não está a
+ * dizer nada de novo sobre o dia — só lhe falta a informação, e ela fica. Em qualquer outro caso o
+ * dia é substituído como sempre foi:
+ *
+ * - horas diferentes → é outro turno, e o posto do antigo não lhe pertence;
+ * - o dia que chega traz posto → manda o que chega (é a escala mais recente);
+ * - o dia gravado não é um turno (uma folga, um dia a zero horas) → não há posto a herdar.
+ *
+ * O tipo, a nota e a origem seguem a regra de sempre ([diaRealDoPdf]): a importação continua a não
+ * inventar tipos.
+ *
+ * @return o posto a herdar, ou null quando não se aplica.
+ */
+fun postoQueSobrevive(diaImportado: DiaImportado, existente: DiaReal?): String? {
+    if (diaImportado.posto != null || existente == null) return null
+    if (duracaoMinutos(existente.inicioMin, existente.fimMin, existente.pausaMin) <= 0) return null
+    if (existente.inicioMin != diaImportado.inicioMin || existente.fimMin != diaImportado.fimMin) {
+        return null
+    }
+    return existente.posto?.takeIf { it.isNotBlank() }
+}
+
+/**
+ * A linha a gravar para um dia importado que já pode ter um registo: [diaRealDoPdf] mais o posto que
+ * o dia gravado tinha e a leitura não traz ([postoQueSobrevive]).
+ *
+ * Vive numa função só para o ecrã de revisão (a página) e o caminho do PDF não poderem divergir na
+ * hora de decidir o que sobrevive ao dia.
+ */
+fun diaRealDaImportacao(diaImportado: DiaImportado, existente: DiaReal?): DiaReal {
+    val linha = diaRealDoPdf(diaImportado, existente?.id ?: 0L)
+    val posto = postoQueSobrevive(diaImportado, existente) ?: return linha
+    return linha.copy(posto = posto)
+}
 
 /**
  * Fase 29: o utilizador já corrigiu este dia, por isso as horas reais, o tipo, a nota e o posto
