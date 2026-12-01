@@ -9,7 +9,13 @@ data class DiaImportado(
     val fimMin: Int,
     val pausaMin: Int,
     val duracaoMin: Int,
-    val posto: String? = null
+    val posto: String? = null,
+    /**
+     * O tipo de ausência que um código do portal passou a ser (`FFERIAS` → Férias), com o dia a
+     * zero horas. Null nos turnos, nas folgas e em tudo o que vem do PDF: aí o dia grava-se como
+     * sempre se gravou, no `dia_real`.
+     */
+    val tipoAusenciaId: Long? = null
 )
 
 data class PlanoImportado(

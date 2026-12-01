@@ -118,6 +118,11 @@ dependencies {
     androidTestImplementation(libs.androidx.room.testing)
     implementation(libs.androidx.navigation.compose)
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
+    // A pagina do portal ICTS guardada pelo Chrome (.mht/.mhtml) e HTML: le-se com Jsoup, sem OCR
+    // nem login no portal. Ver domain/importacao/LeitorMhtml e LeitorPortalIcts.
+    implementation(libs.jsoup)
+    // Os codigos do portal que o utilizador ja associou (codigo -> tipo) ficam em DataStore.
+    implementation(libs.androidx.datastore.preferences)
 
     testImplementation(libs.junit)
     // org.json a serio nos testes JVM: o android.jar de teste so tem stubs ("Method not

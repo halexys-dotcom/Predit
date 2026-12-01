@@ -171,6 +171,18 @@ class EscalaModoPdfTest {
         assertNull(tipoDerivadoDoPdf(diaPdf(4, 13 * 60, 21 * 60), listOf(tipos[1])))
     }
 
+    @Test
+    fun `T12 - o tipo com estas horas exatas nao cai no primeiro de trabalho`() {
+        // `13:00-21:00` é o tipo T08H; um dia de `12:00-20:00` não é esse turno e não pode
+        // aparecer com o nome dele. Sem tipo com essas horas fica null, e o ecrã mostra o genérico
+        // "Turno" em vez de um turno que não é aquele.
+        assertEquals(T08H, tipoComEstasHoras(13 * 60, 21 * 60, tipos)?.id)
+        assertNull(tipoComEstasHoras(12 * 60, 20 * 60, tipos))
+
+        // As horas de uma folga não são as de um turno de trabalho.
+        assertNull(tipoComEstasHoras(0, 0, tipos))
+    }
+
     /**
      * T4 e T5 (2026-10-21): a régua do estimador do recibo. No modo PDF a projeção tem de sair com
      * o tipo derivado — o dia_real do PDF não o guarda — senão o estimador conta 0 dias de

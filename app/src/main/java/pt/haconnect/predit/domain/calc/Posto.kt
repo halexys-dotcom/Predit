@@ -10,6 +10,7 @@ private val ABREVIATURAS_POSTO = mapOf(
     "PMR ES" to "PMR",
     "P1 ES" to "P1",
     "GOC ES" to "GOC",
+    "TRA ES" to "TRA",
     "Figo Maduro ES" to "FiGO M"
 )
 

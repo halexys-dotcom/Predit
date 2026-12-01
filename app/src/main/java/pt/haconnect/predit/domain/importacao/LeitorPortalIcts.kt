@@ -1,0 +1,230 @@
+package pt.haconnect.predit.domain.importacao
+
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/** O que a linha de turnos diz de um dia da tabela do portal. */
+enum class TipoDiaPortal {
+    /** Um turno: `HH:MM-HH:MM (HH:MM)` no texto e os postos nos `<span>`. */
+    TURNO,
+
+    /** Folga: a célula tem a classe `jouroff` ou o texto `OFF`. */
+    FOLGA,
+
+    /** `Not available`: a escala daquele dia ainda não foi publicada. */
+    NAO_PUBLICADO,
+
+    /** Outro código, que o utilizador associa a um tipo (`FFERIAS`, ...). */
+    CODIGO
+}
+
+/**
+ * O estado do dia tal como o portal o pinta.
+ *
+ * `date_rouge` é um dia passado, `date_vert` é hoje e `date_bleu` é futuro. É informação guardada
+ * para o ecrã; não muda nada na leitura.
+ */
+enum class EstadoDia { PASSADO, HOJE, FUTURO, DESCONHECIDO }
+
+/**
+ * Um dia da tabela da escala do portal.
+ *
+ * As horas ficam em minutos desde a meia-noite (o que o resto da app usa) e não em `LocalTime`:
+ * um turno que acaba depois da meia-noite compara-se em minutos (`floorMod(fim - inicio, 1440)`) e
+ * não se confunde com o dia seguinte.
+ */
+data class DiaPortal(
+    val data: LocalDate,
+    /** As horas do dia, as que o portal conta em `02/11/2026 (08:00)`. */
+    val horasDiaMin: Int,
+    val tipo: TipoDiaPortal,
+    val inicioMin: Int? = null,
+    val fimMin: Int? = null,
+    val duracaoMin: Int? = null,
+    /** Os postos do dia, pela ordem do portal e sem repetidos. */
+    val postos: List<String> = emptyList(),
+    /** O texto do dia quando é um [TipoDiaPortal.CODIGO] (`FFERIAS`). */
+    val codigo: String? = null,
+    val estado: EstadoDia = EstadoDia.DESCONHECIDO,
+    /** A cor da célula (`#960000`), guardada como informação. */
+    val cor: String? = null,
+    /** O que não bate: a duração do turno não coincide com o horário. */
+    val aviso: String? = null
+)
+
+/**
+ * O que a página do portal deu: os dias que se leram, e as semanas que ficaram de fora.
+ *
+ * Os avisos não são dias: são anomalias da página (uma semana com um número de células diferente do
+ * número de datas). Os dias que não se conseguiram ler não aparecem — quem importa fica a saber
+ * pelo aviso, em vez de lhe aparecer um dia a zeros.
+ */
+data class LeituraPortal(
+    val dias: List<DiaPortal>,
+    val avisos: List<String> = emptyList()
+)
+
+/** `02/11/2026 (00:00)`: a célula de datas, com as horas que o portal conta nesse dia. */
+private val DATA_NO_PORTAL = Regex("""^(\d{2})/(\d{2})/(\d{4})\s*\(\s*(\d{2}):(\d{2})\s*\)$""")
+
+/** `13:00-21:00 (08:00)`: o turno, com a duração que o portal conta dele. */
+private val TURNO_NO_PORTAL =
+    Regex("""^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*\(\s*(\d{2}):(\d{2})\s*\)$""")
+
+/** A cor com que o portal pinta a célula: `style="background-color:#960000;"`. */
+private val COR_DA_CELULA = Regex("""(?i)background-color:\s*(#[0-9a-f]{6})""")
+
+private const val MINUTOS_POR_DIA = 1440
+
+private val DIA_E_MES = DateTimeFormatter.ofPattern("dd/MM")
+
+/**
+ * Lê a escala da página `mon-planning` do portal ICTS.
+ *
+ * A página é uma tabela de duas linhas por semana: a das datas (`td.jour`, `02/11/2026 (00:00)`) e,
+ * logo abaixo, a dos turnos (`td.heure`). Lê-se por pares — a data da célula de cima dá o dia e as
+ * horas do dia, a célula de baixo dá o turno. Uma semana cujas duas linhas não tenham o mesmo número
+ * de células fica de fora com um aviso: é preferível perder uma semana a juntar o turno de um dia
+ * ao dia seguinte.
+ *
+ * @throws IllegalArgumentException com "o formato do portal mudou" quando a página tem tabela mas
+ *   nenhuma linha de datas, e com "não encontrei a página da escala" quando não tem tabela nenhuma.
+ *   Nunca devolve zero dias em silêncio: uma lista vazia parece um mês sem turnos.
+ */
+fun lerPortalIcts(html: String): LeituraPortal {
+    val documento = Jsoup.parse(html, "")
+    val linhas = documento.select("tr")
+    val dias = mutableListOf<DiaPortal>()
+    val avisos = mutableListOf<String>()
+
+    for (indice in linhas.indices) {
+        val celulas = linhas[indice].celulas()
+        if (celulas.isEmpty()) continue
+        // A linha das datas: todas as células são `td.jour`, e a primeira é uma data.
+        if (!celulas.all { it.hasClass("jour") }) continue
+        val primeira = dataDaCelula(celulas.first()) ?: continue
+
+        val datas = celulas.mapNotNull { dataDaCelula(it) }
+        val turnos = linhas.getOrNull(indice + 1)?.celulas()
+            ?.filter { it.hasClass("heure") }
+            .orEmpty()
+        if (datas.size != turnos.size) {
+            avisos.add(
+                "semana de ${primeira.data.format(DIA_E_MES)}: " +
+                    "${datas.size} datas mas ${turnos.size} células"
+            )
+            continue
+        }
+
+        datas.zip(turnos).forEach { (data, celula) -> dias.add(diaDe(data, celula)) }
+    }
+
+    if (dias.isEmpty()) {
+        val mensagem = if (documento.select("table").isNotEmpty()) {
+            "o formato do portal mudou"
+        } else {
+            "não encontrei a página da escala"
+        }
+        throw IllegalArgumentException(mensagem)
+    }
+
+    return LeituraPortal(dias, avisos)
+}
+
+/** A data e as horas do dia, lidas da célula `td.jour`. */
+private data class DataDoPortal(val data: LocalDate, val horasDiaMin: Int)
+
+/** Uma célula `td.jour` (`02/11/2026 (00:00)`) como data, ou null se não for uma data. */
+private fun dataDaCelula(celula: Element): DataDoPortal? {
+    val encontrado = DATA_NO_PORTAL.find(textoDaCelula(celula)) ?: return null
+    val valores = encontrado.groupValues
+    val data = try {
+        LocalDate.of(valores[3].toInt(), valores[2].toInt(), valores[1].toInt())
+    } catch (_: Exception) {
+        // Uma data que não existe (`31/02/2027`) não é uma data: o par desta semana fica de fora e
+        // o número de células deixa de bater, o que dá um aviso em vez de um dia inventado.
+        return null
+    }
+    return DataDoPortal(data, valores[4].toInt() * 60 + valores[5].toInt())
+}
+
+/** O dia: a data da célula de cima e o que a célula de baixo diz. */
+private fun diaDe(data: DataDoPortal, celula: Element): DiaPortal {
+    val texto = textoDaCelula(celula)
+    val base = DiaPortal(
+        data = data.data,
+        horasDiaMin = data.horasDiaMin,
+        tipo = TipoDiaPortal.CODIGO,
+        estado = estadoDaCelula(celula),
+        cor = COR_DA_CELULA.find(celula.attr("style"))?.groupValues?.get(1)
+    )
+    val turno = TURNO_NO_PORTAL.find(texto)
+
+    return when {
+        // A classe manda, e o texto é a confirmação: um `OFF` sem `jouroff` também é folga.
+        celula.hasClass("jouroff") || texto.equals("OFF", ignoreCase = true) ->
+            base.copy(tipo = TipoDiaPortal.FOLGA)
+
+        turno != null -> {
+            val (hInicio, mInicio, hFim, mFim, hDuracao, mDuracao) = turno.destructured
+            val inicio = hInicio.toInt() * 60 + mInicio.toInt()
+            val fim = hFim.toInt() * 60 + mFim.toInt()
+            val duracao = hDuracao.toInt() * 60 + mDuracao.toInt()
+            base.copy(
+                tipo = TipoDiaPortal.TURNO,
+                inicioMin = inicio,
+                fimMin = fim,
+                duracaoMin = duracao,
+                postos = postosDaCelula(celula),
+                // O turno que passa a meia-noite conta a partir das 24:00 e não dá a volta ao dia.
+                aviso = if (Math.floorMod(fim - inicio, MINUTOS_POR_DIA) != duracao) {
+                    "a duração não bate com o horário"
+                } else {
+                    null
+                }
+            )
+        }
+
+        texto.equals("Not available", ignoreCase = true) ->
+            base.copy(tipo = TipoDiaPortal.NAO_PUBLICADO)
+
+        // Tudo o resto é um código que o utilizador conhece (`FFERIAS`, `FEST`, ...): fica como
+        // [TipoDiaPortal.CODIGO] e é o ecrã de importação que deixa associá-lo a um tipo.
+        else -> base.copy(codigo = texto)
+    }
+}
+
+/**
+ * O texto da célula, sem os postos.
+ *
+ * Os postos vivem em `<span>` dentro do turno (`13:00-21:00 (08:00)` e depois `CC ES`): se ficassem
+ * no texto, o turno não casava com [TURNO_NO_PORTAL]. Os espaços são colados porque o HTML guardado
+ * pelo Chrome parte o texto em duas linhas (`13:00-21:00 (` + `08:00)`).
+ */
+private fun textoDaCelula(celula: Element): String {
+    val semPostos = celula.clone()
+    semPostos.select("span").remove()
+    return semPostos.text().replace(Regex("\\s+"), " ").trim()
+}
+
+/**
+ * Os postos da célula, pela ordem do portal e sem repetidos.
+ *
+ * Um dia pode ter o mesmo posto duas vezes na página (`StaffCrPr ES` em dois `<span>`); o dia tem
+ * um posto, não dois — `distinct()` guarda a primeira ocorrência e a ordem.
+ */
+private fun postosDaCelula(celula: Element): List<String> =
+    celula.select("span").map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+
+/** O estado do dia pela classe que o portal lhe põe. */
+private fun estadoDaCelula(celula: Element): EstadoDia = when {
+    celula.hasClass("date_vert") -> EstadoDia.HOJE
+    celula.hasClass("date_bleu") -> EstadoDia.FUTURO
+    celula.hasClass("date_rouge") -> EstadoDia.PASSADO
+    else -> EstadoDia.DESCONHECIDO
+}
+
+/** As células `td` de uma linha: os `<th>` do cabeçalho da tabela não são dias nem turnos. */
+private fun Element.celulas(): List<Element> = children().filter { it.tagName() == "td" }

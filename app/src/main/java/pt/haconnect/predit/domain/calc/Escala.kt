@@ -143,6 +143,42 @@ fun aplicarAusencias(
 }
 
 /**
+ * O tipo que pinta o chip de um dia do calendário.
+ *
+ * A ordem é a das regras do dia:
+ * 1. **uma ausência efetiva manda** — o dia é férias, baixa ou folga, e o chip mostra o tipo dela,
+ *    com a cor e a abreviatura do catálogo. Antes só a folga tinha esta precedência: uma baixa (ou
+ *    férias importadas) num dia que também tinha uma linha do PDF ficava com o chip do turno do
+ *    PDF, ou — sem tipo derivável — com o chip vazio, e o dia parecia não ter ausência nenhuma.
+ *    As ausências que o [aplicarAusencias] não deixa efetivas (férias num feriado ou num fim de
+ *    semana) caem nas alíneas seguintes, que é o que o calendário já mostrava;
+ * 2. **no modo PDF**, o chip de um dia que veio do PDF vem do próprio registo: o tipo guardado
+ *    (num dia editado pelo utilizador) ou, nos dias importados — que guardam só horas e posto —, o
+ *    tipo derivado dessas horas ([tipoDerivadoDoPdf]);
+ * 3. **nos restantes casos**, o `tipoTurnoChipId` do estado: o tipo do registo, o da ausência ou o
+ *    da projeção, pela ordem que o [DiaComEstado] define.
+ *
+ * Não olha para `ativo`: a cor é a do tipo, como o utilizador a configurou no catálogo. Um tipo
+ * desativado só continua a pintar dias que já existiam — os novos não o podem escolher.
+ */
+fun tipoDoChip(
+    dia: DiaComEstado,
+    tipoEscala: String,
+    tipos: List<TipoTurno>
+): TipoTurno? {
+    val mapaTipos = tipos.associateBy { it.id }
+    val ausencia = dia.ausenciaEfetiva
+    val diaReal = dia.diaReal
+
+    return when {
+        ausencia != null -> mapaTipos[ausencia.tipoTurnoId]
+        tipoEscala == TIPO_ESCALA_PDF_MENSAL && diaReal != null && diaReal.veioDoPdf() ->
+            diaReal.tipoTurnoId?.let { mapaTipos[it] } ?: tipoDerivadoDoPdf(diaReal, tipos)
+        else -> dia.tipoTurnoChipId?.let { mapaTipos[it] }
+    }
+}
+
+/**
  * Minutos que uma ausência efetiva soma ao total do rodapé da Escala: uma jornada de 8h.
  *
  * É um valor fixo, e não a duração do turno, porque é assim que a app conta desde a primeira
@@ -425,3 +461,23 @@ fun tipoDerivadoDoPdf(
     diaReal: DiaReal,
     tiposTurno: List<TipoTurno>
 ): TipoTurno? = tipoDerivadoDoPdf(diaReal.inicioMin, diaReal.fimMin, diaReal.pausaMin, tiposTurno)
+
+/**
+ * O tipo de turno do catálogo com **estas horas exatas**, ou `null` quando não há nenhum.
+ *
+ * É o irmão exigente de [tipoDerivadoDoPdf]: aquele serve o chip de um dia que já tem horas
+ * (e por isso cai no primeiro tipo de trabalho quando nenhum bate certo), este serve para dizer o
+ * *nome* de um turno que o plano não identificou. Um dia de `12:00-20:00` não pode aparecer como
+ * "Tarde 8h" só porque esse é o primeiro tipo da lista — só quando as horas são as dele.
+ *
+ * A pausa não entra na comparação: o plano diz a hora de entrada e de saída, e a pausa que o
+ * utilizador configurou no tipo é dele, não do plano (`12:00-20:00` é `12:00-20:00` com pausa ou
+ * sem ela).
+ */
+fun tipoComEstasHoras(
+    inicioMin: Int,
+    fimMin: Int,
+    tiposTurno: List<TipoTurno>
+): TipoTurno? = tiposTurno.firstOrNull {
+    it.categoria == CategoriaTurno.TRABALHO && it.inicioMin == inicioMin && it.fimMin == fimMin
+}

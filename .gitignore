@@ -26,6 +26,14 @@ Temp/
 # instrumentado de extracao de fixtures, nunca vao para o repositorio.
 app/src/androidTest/assets/recibos-origem/
 
+# Capturas e páginas do planeamento (dados pessoais do utilizador): nunca vão para o repositório.
+app/src/androidTest/assets/planos-origem/
+
+# Página do portal ICTS guardada em .mht e o resultado esperado (a escala real, sem o nome, mas
+# ainda assim pessoal): só existem na máquina de quem corre os testes. Os testes que as usam
+# saltam com `assumeTrue` quando a pasta não está lá.
+app/src/test/resources/privado/
+
 # Cache do Python (ferramentas em tools/)
 __pycache__/
 *.pyc

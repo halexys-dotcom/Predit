@@ -11,6 +11,8 @@ composeBom = "2024.11.00"
 room = "2.6.1"
 ksp = "2.0.21-1.0.28"
 navigationCompose = "2.8.5"
+jsoup = "1.24.1"
+datastore = "1.1.7"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -33,6 +35,14 @@ androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = 
 androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
 androidx-room-testing = { group = "androidx.room", name = "room-testing", version.ref = "room" }
 androidx-navigation-compose = { group = "androidx.navigation", name = "navigation-compose", version.ref = "navigationCompose" }
+
+# Leitura da pagina do portal ICTS guardada pelo Chrome (.mht/.mhtml). Uma dependencia so, sem
+# Android: corre nos testes JVM exactamente como na app.
+jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
+
+# Correspondencia codigo do portal -> tipo (FFERIAS -> Ferias). Fica em DataStore e nao na base de
+# dados: e uma preferencia da importacao, nao uma tabela do dominio (o esquema Room nao muda).
+androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -689,19 +689,17 @@ fun EscalaScreen(
 
 /**
  * Fase 12c B.1 — chip largo da célula do calendário (estilo Supershift): ocupa a largura da célula
- * em vez de ser um círculo. O chip nunca é azul: a cor é sempre a do tipo de turno
- * (ou branco quando é hoje). O feriado pinta o fundo da célula, não o chip.
+ * em vez de ser um círculo. O chip nunca é azul: a cor é sempre a do tipo de turno. O "hoje" marca-se
+ * no fundo da célula e na data a negrito — nunca no chip, que ficava branco e escondia a cor do tipo
+ * (uma folga ou umas férias de hoje liam-se como um dia sem tipo).
  */
 @Composable
 private fun ChipDiaCalendario(
     texto: String,
     corFundo: Color,
     corTexto: Color,
-    modifier: Modifier = Modifier,
-    ehHoje: Boolean = false
+    modifier: Modifier = Modifier
 ) {
-    val corFundoFinal = if (ehHoje) Color.White.copy(alpha = 0.85f) else corFundo
-    val corTextoFinal = if (ehHoje) Color.Black else corTexto
     val tamanhoFonte = when {
         texto.length <= 3 -> 10.sp
         texto.length <= 5 -> 9.sp
@@ -713,7 +711,7 @@ private fun ChipDiaCalendario(
             .fillMaxWidth()
             .height(22.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(corFundoFinal),
+            .background(corFundo),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -723,7 +721,7 @@ private fun ChipDiaCalendario(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
-            color = corTextoFinal,
+            color = corTexto,
             textAlign = TextAlign.Center,
             style = androidx.compose.ui.text.TextStyle(
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
@@ -806,13 +804,14 @@ private fun CelulaDiaCalendario(
                     // substitui o turno projetado e o chip deve mostrar o tipo da ausência.
                     val textoPosto = if (dia.ausencia == null) abreviarPosto(dia.diaReal?.posto) else null
                     val textoChip = textoPosto ?: tipoChip.abreviatura
+                    // A cor do chip é a do tipo, tal e qual como está no catálogo (cores da app),
+                    // também no dia de hoje: o realce do "hoje" fica no fundo da célula.
                     val corChip = if (tipoChip.ativo) Color(tipoChip.cor) else Color(0xFF546E7A)  // 12e D - tipos desativados em cinza
                     Spacer(modifier = Modifier.height(2.dp))
                     ChipDiaCalendario(
                         texto = textoChip,
-                        corFundo = corChip.copy(alpha = 0.85f),
+                        corFundo = corChip,
                         corTexto = if (corChip.luminance() > 0.55f) Color.Black else Color.White,
-                        ehHoje = dia.ehHoje,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

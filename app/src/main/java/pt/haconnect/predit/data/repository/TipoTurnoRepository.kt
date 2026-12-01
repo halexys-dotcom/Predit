@@ -1,6 +1,7 @@
 package pt.haconnect.predit.data.repository
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import pt.haconnect.predit.data.local.TipoTurnoDao
 import pt.haconnect.predit.data.local.TipoTurnoEntity
@@ -19,6 +20,14 @@ class TipoTurnoRepository(private val dao: TipoTurnoDao) {
     suspend fun porId(id: Long): TipoTurno? {
         return dao.porId(id)?.paraModelo()
     }
+
+    /**
+     * Os tipos de turno uma vez, para trabalhar com eles fora de um `Flow` (importação, cálculo).
+     *
+     * É o mesmo `Flow` de [observarTodos], lido uma vez: quem precisa dos tipos para uma operação
+     * pontual não tem de ficar a recolher um fluxo que já não vai mudar.
+     */
+    suspend fun obterTodos(): List<TipoTurno> = observarTodos().first()
 
     suspend fun salvar(tipo: TipoTurno): Long {
         val entidade = tipo.paraEntidade()

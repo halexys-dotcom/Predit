@@ -3,6 +3,8 @@ package pt.haconnect.predit.domain.importacao
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import pt.haconnect.predit.domain.model.DiaReal
+import java.time.LocalDate
+import java.time.YearMonth
 
 class ImportacaoMensalTest {
 
@@ -115,4 +117,41 @@ class ImportacaoMensalTest {
         assertEquals(1260, gravado.previstoFimMin)
         assertEquals(0, gravado.previstoPausaMin)
     }
+
+    /**
+     * T6 (plano por imagem): o plano de dezembro abre com a última semana de novembro, e o parser
+     * devolve esses dias também. Eles importam-se — são trabalho real — mas não podem contar como
+     * turnos de dezembro: o mês ficava com mais turnos do que dias, com mais horas do que as que
+     * tem e sem folgas nenhumas.
+     */
+    @Test
+    fun `6 - os turnos do mes de referencia nao incluem a cauda do mes anterior`() {
+        val dias = listOf(
+            diaImportado(2026, 11, 23),
+            diaImportado(2026, 11, 24),
+            diaImportado(2026, 11, 27),
+            diaImportado(2026, 12, 1),
+            diaImportado(2026, 12, 2)
+        )
+
+        val deDezembro = diasNoMes(dias, YearMonth.of(2026, 12))
+
+        assertEquals(2, deDezembro.size)
+        assertEquals(listOf(epochDay(2026, 12, 1), epochDay(2026, 12, 2)), deDezembro.map { it.epochDay })
+        assertEquals("dezembro tem 2 turnos de 8h, não os 5 dias lidos", 960, deDezembro.sumOf { it.duracaoMin })
+        // A cauda de novembro não desaparece: fica no mês dela.
+        assertEquals(3, diasNoMes(dias, YearMonth.of(2026, 11)).size)
+        assertEquals(0, diasNoMes(emptyList(), YearMonth.of(2026, 12)).size)
+    }
+
+    private fun diaImportado(ano: Int, mes: Int, dia: Int) = DiaImportado(
+        epochDay = epochDay(ano, mes, dia),
+        inicioMin = 780,
+        fimMin = 1260,
+        pausaMin = 0,
+        duracaoMin = 480
+    )
+
+    private fun epochDay(ano: Int, mes: Int, dia: Int): Long =
+        LocalDate.of(ano, mes, dia).toEpochDay()
 }
