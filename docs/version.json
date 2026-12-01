@@ -1,7 +1,7 @@
 {
-  "versionCode": 31,
-  "versionName": "2.2.1",
+  "versionCode": 32,
+  "versionName": "2.3.0",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.2.1/app-github-release.apk",
-  "changelog": "IRS: aplicação das tabelas de retenção de 2026 e da redução excecional de 50% em novembro de 2026 (Despacho n.º 12523-A/2026). Os subsídios de Natal e de Férias passam a ter IRS retido à parte, e o catálogo marca-os como sujeitos a Segurança Social e a IRS. Na conferência do recibo, o IRS mostra a taxa efetiva do mês — IRS (4,31%) — em vez do número do escalão, e a coluna Estimado deixa de mostrar valores antigos quando o contrato ou as tabelas mudam. O subsídio de Natal e o de férias passam a ser proporcionais aos dias de serviço, descontando os dias de baixa. O subsídio de férias pago em julho ou em duodécimos deixa de reaparecer como estimativa nos meses seguintes: a partir de metade do valor anual a linha fica a 0,00 e desaparece."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.3.0/app-github-release.apk",
+  "changelog": "Importação da escala diretamente da página do portal ICTS: guardas a página no Chrome como ficheiro .mht e a app lê a tabela — sem login no portal e sem transcrever nada à mão. O ecrã de importação compara, dia a dia, o que o portal publica com o que a escala previa, assinala os dias que mudaram e pinta cada dia com a cor do tipo de turno do catálogo. Os códigos do portal (por exemplo FFERIAS e OFF) ficam associados aos teus tipos e entram na escala com a cor certa. No calendário, o chip do dia de hoje deixa de perder a cor do tipo, e uma ausência (Férias, Baixa, Folga) passa a mandar sempre sobre o turno vindo do PDF. Duas correções: uma ausência importada deixa de deixar o turno do PDF a aparecer no mesmo dia, e um dia que registaste à mão deixa de ser substituído sem confirmação."
 }
