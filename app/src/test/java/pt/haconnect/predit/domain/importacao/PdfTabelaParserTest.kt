@@ -60,7 +60,8 @@ class PdfTabelaParserTest {
         assertEquals(11 * 60 + 59, dia.inicioMin)
         assertEquals(19 * 60 + 59, dia.fimMin)
         assertEquals(8 * 60, dia.duracaoMin)
-        assertEquals(listOf("LIS CC - ES"), dia.postos)
+        // O PDF escreve `LIS CC - ES`; o dia guarda o posto como a página do portal (`CC ES`).
+        assertEquals(listOf("CC ES"), dia.postos)
         assertNull(dia.aviso)
     }
 
@@ -82,7 +83,7 @@ class PdfTabelaParserTest {
         assertEquals(TipoDiaPortal.TURNO, noite.tipo)
         assertEquals(22 * 60, noite.inicioMin)
         assertEquals(6 * 60, noite.fimMin)
-        assertEquals(listOf("LIS P1 - ES"), noite.postos)
+        assertEquals(listOf("P1 ES"), noite.postos)
         assertNull(noite.aviso)
     }
 

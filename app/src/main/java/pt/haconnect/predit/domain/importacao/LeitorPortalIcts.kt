@@ -2,6 +2,7 @@ package pt.haconnect.predit.domain.importacao
 
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import pt.haconnect.predit.domain.calc.normalizarPosto
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -214,9 +215,15 @@ private fun textoDaCelula(celula: Element): String {
  *
  * Um dia pode ter o mesmo posto duas vezes na página (`StaffCrPr ES` em dois `<span>`); o dia tem
  * um posto, não dois — `distinct()` guarda a primeira ocorrência e a ordem.
+ *
+ * O posto passa por [normalizarPosto] como o do PDF: a página do portal já o traz limpo (`CC ES`) e
+ * a normalização deixa-o igual, mas a regra do posto é uma só para todos os importadores.
  */
 private fun postosDaCelula(celula: Element): List<String> =
-    celula.select("span").map { it.text().trim() }.filter { it.isNotEmpty() }.distinct()
+    celula.select("span")
+        .map { normalizarPosto(it.text()) }
+        .filter { it.isNotEmpty() }
+        .distinct()
 
 /** O estado do dia pela classe que o portal lhe põe. */
 private fun estadoDaCelula(celula: Element): EstadoDia = when {

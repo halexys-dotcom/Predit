@@ -1,5 +1,6 @@
 package pt.haconnect.predit.domain.importacao
 
+import pt.haconnect.predit.domain.calc.normalizarPosto
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -193,7 +194,8 @@ fun parsePdfPlanner(
                 fimMin = fimMinFinal,
                 pausaMin = pausaMinFinal,
                 duracaoMin = duracaoMinFinal,
-                posto = postoFinal
+                // O mesmo posto que a página do portal guarda, sem o aeroporto à frente.
+                posto = normalizarPosto(postoFinal).ifEmpty { null }
             )
         )
     }

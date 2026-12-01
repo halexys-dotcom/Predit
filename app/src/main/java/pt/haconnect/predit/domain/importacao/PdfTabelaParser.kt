@@ -1,5 +1,6 @@
 package pt.haconnect.predit.domain.importacao
 
+import pt.haconnect.predit.domain.calc.normalizarPosto
 import java.time.LocalDate
 
 /**
@@ -108,7 +109,11 @@ private fun diaDaLinha(data: LocalDate, resto: String): DiaPortal? {
             inicioMin = inicio,
             fimMin = fim,
             duracaoMin = duracao,
-            postos = listOfNotNull(tarefa.ifEmpty { null }),
+            // O PDF escreve o aeroporto à frente do posto (`LIS CC - ES`): guarda-se `CC ES`, como
+            // o posto que vem da página do portal.
+            postos = normalizarPosto(tarefa).let { posto ->
+                if (posto.isEmpty()) emptyList() else listOf(posto)
+            },
             // O turno que passa a meia-noite conta a partir das 24:00 e não dá a volta ao dia.
             aviso = if (Math.floorMod(fim - inicio, MINUTOS_POR_DIA) != duracao) {
                 "a duração não bate com o horário"
