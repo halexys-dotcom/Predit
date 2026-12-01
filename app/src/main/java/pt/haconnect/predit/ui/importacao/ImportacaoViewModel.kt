@@ -37,7 +37,9 @@ import pt.haconnect.predit.domain.importacao.diaManualComPrevistoDoPdf
 import pt.haconnect.predit.domain.importacao.diaRealDoPdf
 import pt.haconnect.predit.domain.importacao.diasNoMes
 import pt.haconnect.predit.domain.importacao.entraPorOmissao
+import pt.haconnect.predit.domain.importacao.lerPlanetePocket
 import pt.haconnect.predit.domain.importacao.lerPortalIcts
+import pt.haconnect.predit.domain.importacao.lerTabelaPdf
 import pt.haconnect.predit.domain.importacao.parsePdfPlanner
 import pt.haconnect.predit.domain.importacao.planoDaRevisao
 import pt.haconnect.predit.domain.importacao.previsaoDoDia
@@ -171,26 +173,34 @@ class ImportacaoViewModel(
                 // O parsing é CPU puro (Jsoup) e não pode travar a thread principal. O conteúdo do
                 // ficheiro não vai para o log em nenhum caminho.
                 val html = withContext(Dispatchers.Default) { LeitorMhtml.html(bytes) }
-                val leitura = withContext(Dispatchers.Default) { lerPortalIcts(html) }
-
-                val tipos = tipoTurnoRepository.obterTodos()
-                val hoje = LocalDate.now().toEpochDay()
-                val revisao = montarRevisao(leitura, tipos, hoje)
-
-                _uiState.update {
-                    it.copy(
-                        aCarregar = false,
-                        nomeFicheiro = nome,
-                        tiposTurno = tipos,
-                        revisao = revisao,
-                        avisosPortal = leitura.avisos,
-                        plano = planoDaRevisao(revisao, tipos),
-                        hoje = hoje
-                    )
+                // A página nova (Planete Pocket, um calendário) ou a antiga `mon-planning` (tabela).
+                val leitura = withContext(Dispatchers.Default) {
+                    lerPlanetePocket(html) ?: lerPortalIcts(html)
                 }
+                mostrarRevisao(nome, leitura)
             } catch (e: Exception) {
                 _uiState.update { it.copy(aCarregar = false, erro = mensagemDoLeitor(e)) }
             }
+        }
+    }
+
+    /** Deixa no estado a revisão de uma escala lida no formato do portal (página ou PDF em tabela). */
+    private suspend fun mostrarRevisao(nome: String, leitura: LeituraPortal) {
+        val tipos = tipoTurnoRepository.obterTodos()
+        val hoje = LocalDate.now().toEpochDay()
+        val revisao = montarRevisao(leitura, tipos, hoje)
+
+        _uiState.update {
+            it.copy(
+                aCarregar = false,
+                modo = ModoImportacao.PORTAL,
+                nomeFicheiro = nome,
+                tiposTurno = tipos,
+                revisao = revisao,
+                avisosPortal = leitura.avisos,
+                plano = planoDaRevisao(revisao, tipos),
+                hoje = hoje
+            )
         }
     }
 
@@ -226,6 +236,15 @@ class ImportacaoViewModel(
                             erro = "Este PDF não tem texto. Usa a página do portal (.mht)."
                         )
                     }
+                    return@launch
+                }
+
+                // O PDF do Planete Online (uma linha por dia, `mardi 01/12/2026 ...`) segue pela
+                // revisão do portal: tem folgas e códigos de ausência como a página. Os PDFs em
+                // lista vertical (`01-Julho 13:00 21:00`) continuam no parser de sempre.
+                val tabela = withContext(Dispatchers.Default) { lerTabelaPdf(texto) }
+                if (tabela != null) {
+                    mostrarRevisao(nome, tabela)
                     return@launch
                 }
 
