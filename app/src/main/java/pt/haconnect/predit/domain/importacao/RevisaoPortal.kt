@@ -135,6 +135,10 @@ fun portalDiferenteDaPrevisao(dia: DiaPortal, previsao: PrevisaoDoDia): Boolean 
 
     TipoDiaPortal.CODIGO -> previsao.temEscala && !previsao.ehFolga
 
+    // Um dia com horas mas sem hora de início nem de fim: não há horas para comparar, mas se a
+    // escala não previa trabalho nenhum o dia é uma diferença que fica à vista.
+    TipoDiaPortal.SEM_HORARIO -> !previsao.temEscala || previsao.ehFolga
+
     // Um dia que a empresa ainda não publicou não se compara com nada.
     TipoDiaPortal.NAO_PUBLICADO -> false
 }
@@ -163,6 +167,17 @@ fun ditoDoPortal(dia: DiaPortal): String = when (dia.tipo) {
                 ?.let { " · ${formatarHoraMin(it)}" }.orEmpty()
 
         else -> texto
+    }
+
+    // Só a duração e a tarefa: o que se sabe do dia é a duração, o posto e que falta o horário.
+    TipoDiaPortal.SEM_HORARIO -> buildString {
+        append("Sem horário")
+        (dia.duracaoMin ?: dia.horasDiaMin).takeIf { it > 0 }
+            ?.let { append(" · ${formatarHoraMin(it)}") }
+        if (dia.postos.isNotEmpty()) {
+            append(" · ")
+            append(dia.postos.joinToString(" + "))
+        }
     }
 }
 
@@ -198,7 +213,8 @@ fun entraPorOmissao(dia: DiaPortal, escolha: DestinoCodigo?, hoje: Long): Boolea
     return when (dia.tipo) {
         TipoDiaPortal.TURNO, TipoDiaPortal.FOLGA -> true
         TipoDiaPortal.CODIGO -> escolha != null && escolha != DestinoCodigo.Ignorar
-        TipoDiaPortal.NAO_PUBLICADO -> false
+        // Sem hora de início e de fim não se grava um turno: o dia pede que o utilizador o registe.
+        TipoDiaPortal.SEM_HORARIO, TipoDiaPortal.NAO_PUBLICADO -> false
     }
 }
 
@@ -267,7 +283,9 @@ fun tipoDoDiaDeRevisao(linha: DiaRevisao, tipos: List<TipoTurno>): TipoTurno? =
         TipoDiaPortal.CODIGO -> (linha.escolha as? DestinoCodigo.Tipo)
             ?.let { escolha -> tipos.firstOrNull { it.id == escolha.tipoTurnoId } }
 
-        TipoDiaPortal.NAO_PUBLICADO -> null
+        // Sem horas não há tipo de turno a derivar, e sem código não há tipo escolhido: o cartão fica
+        // neutro e é o aviso que pede a resposta ao utilizador.
+        TipoDiaPortal.SEM_HORARIO, TipoDiaPortal.NAO_PUBLICADO -> null
     }
 
 /**
@@ -321,7 +339,9 @@ fun diaImportadoDe(
         else -> null
     }
 
-    TipoDiaPortal.NAO_PUBLICADO -> null
+    // Um dia com duração mas sem hora de início e de fim não tem como ser um turno: nunca é gravado
+    // sozinho — o utilizador vê-o desmarcado na revisão e regista-o à mão.
+    TipoDiaPortal.SEM_HORARIO, TipoDiaPortal.NAO_PUBLICADO -> null
 }
 
 private fun diaSemHoras(dia: DiaPortal) = DiaImportado(

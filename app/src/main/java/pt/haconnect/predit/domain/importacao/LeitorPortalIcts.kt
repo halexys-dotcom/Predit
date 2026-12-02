@@ -18,7 +18,16 @@ enum class TipoDiaPortal {
     NAO_PUBLICADO,
 
     /** Outro código, que o utilizador associa a um tipo (`FFERIAS`, ...). */
-    CODIGO
+    CODIGO,
+
+    /**
+     * Um dia com horas e um posto, mas sem hora de início e de fim.
+     *
+     * O PDF do Planete Pocket escreve a duração (`08:00`) e a tarefa (`LIS FigoM - ES`) e deixa as
+     * colunas `Début`/`Fin` vazias. O dia não se adivinha nem se perde: entra na revisão desmarcado,
+     * para o utilizador o registar à mão (ver [entraPorOmissao]).
+     */
+    SEM_HORARIO
 }
 
 /**
@@ -58,6 +67,12 @@ data class DiaPortal(
     val duracaoMin: Int? = null,
     /** Os postos do dia, pela ordem do portal e sem repetidos. */
     val postos: List<String> = emptyList(),
+    /**
+     * O texto do posto tal como o ficheiro o escreveu (`LIS StaffCrPr - ES, LIS FigoM - ES`), antes
+     * de [postos] o limpar. É o que a revisão mostra quando o dia não tem horas (SEM_HORARIO) e o que
+     * confirma que o dia foi lido como está no PDF.
+     */
+    val postoOriginal: String? = null,
     /** O texto do dia quando é um [TipoDiaPortal.CODIGO] (`FFERIAS`). */
     val codigo: String? = null,
     val estado: EstadoDia = EstadoDia.DESCONHECIDO,

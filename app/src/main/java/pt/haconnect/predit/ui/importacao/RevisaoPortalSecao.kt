@@ -275,9 +275,12 @@ private fun LinhaDiaRevisao(
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Um dia com duração mas sem hora de início e de fim não tem turno para gravar: fica
+                // desmarcado e sem checkbox, e o aviso do cartão pede para o registar à mão.
                 Checkbox(
                     checked = linha.incluido,
-                    onCheckedChange = { onAlternarDia(linha.epochDay) }
+                    onCheckedChange = { onAlternarDia(linha.epochDay) },
+                    enabled = linha.dia.tipo != TipoDiaPortal.SEM_HORARIO
                 )
                 Text(
                     text = data.format(formatterData),

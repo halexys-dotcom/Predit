@@ -9,6 +9,7 @@ import com.tom_roush.pdfbox.text.TextPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import pt.haconnect.predit.domain.importacao.BlocoTexto
+import pt.haconnect.predit.domain.importacao.PalavraPdf
 import java.io.InputStream
 
 /**
@@ -129,3 +130,90 @@ suspend fun extrairBlocosPdf(uri: Uri, context: Context): List<BlocoTexto> =
             emptyList()
         }
     }
+
+/**
+ * As palavras de um PDF, cada uma com a caixa onde foi desenhada (ver [PalavraPdf]).
+ *
+ * É o que o leitor da escala do Planete precisa: a tabela da escala tem as colunas estreitas e as
+ * células partidas em duas linhas, e só com as posições se sabe a que coluna e a que dia pertence
+ * cada pedaço de texto.
+ */
+fun extrairPalavrasDe(entrada: InputStream): List<PalavraPdf> {
+    PDDocument.load(entrada).use { documento ->
+        val palavras = mutableListOf<PalavraPdf>()
+        val leitor = LeitorDePalavras(palavras)
+        // A ordem de desenho não é a ordem de leitura: `sortByPosition` põe as linhas de cima para
+        // baixo e cada linha da esquerda para a direita.
+        leitor.sortByPosition = true
+        leitor.getText(documento)
+        return palavras
+    }
+}
+
+/** Palavras com a caixa de cada uma, de um PDF escolhido pelo utilizador. Vazio em caso de erro. */
+suspend fun extrairPalavrasPdf(uri: Uri, context: Context): List<PalavraPdf> =
+    withContext(Dispatchers.IO) {
+        try {
+            PDFBoxResourceLoader.init(context.applicationContext)
+            context.contentResolver.openInputStream(uri)?.use { extrairPalavrasDe(it) } ?: emptyList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+/**
+ * `PDFTextStripper` que, em vez de despejar linhas, entrega cada palavra com a caixa onde foi
+ * desenhada.
+ *
+ * A classe base chama [writeString] uma vez por linha visual, com o texto já espaçado e a lista de
+ * `TextPosition` (uma por carácter, na mesma ordem). É esse texto que parte a lista em palavras: um
+ * espaço fecha a palavra. Assim usa-se a heurística de espaçamento do pdfbox — a mesma que dá o
+ * texto corrido que o resto da app lê — em vez de um limiar de distância inventado aqui.
+ */
+private class LeitorDePalavras(private val destino: MutableList<PalavraPdf>) : PDFTextStripper() {
+
+    override fun writeString(text: String, posicoes: List<TextPosition>) {
+        if (posicoes.isEmpty()) return
+
+        val acumulado = StringBuilder()
+        var x0 = 0f
+        var y0 = 0f
+        var x1 = 0f
+        var y1 = 0f
+
+        fun fechar() {
+            if (acumulado.isNotEmpty()) {
+                destino.add(PalavraPdf(currentPageNo, x0, y0, x1, y1, acumulado.toString()))
+            }
+            acumulado.setLength(0)
+        }
+
+        var indice = 0
+        for (caractere in text) {
+            if (caractere.isWhitespace()) {
+                fechar()
+                continue
+            }
+            // Uma posição a mais ou a menos (uma ligadura, um carácter expandido) não pode rebentar
+            // a leitura do PDF: fica o que já se leu.
+            val posicao = posicoes.getOrNull(indice++) ?: break
+            val x = posicao.xDirAdj
+            // O `yDirAdj` é a base da letra; o topo da caixa fica uma altura acima.
+            val topo = posicao.yDirAdj - posicao.heightDir
+            val direita = x + posicao.widthDirAdj
+            if (acumulado.isEmpty()) {
+                x0 = x
+                y0 = topo
+                x1 = direita
+                y1 = posicao.yDirAdj
+            } else {
+                if (x < x0) x0 = x
+                if (topo < y0) y0 = topo
+                if (direita > x1) x1 = direita
+                if (posicao.yDirAdj > y1) y1 = posicao.yDirAdj
+            }
+            acumulado.append(caractere)
+        }
+        fechar()
+    }
+}

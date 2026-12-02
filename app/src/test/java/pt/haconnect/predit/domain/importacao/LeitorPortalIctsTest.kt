@@ -190,6 +190,8 @@ class LeitorPortalIctsTest {
         TipoDiaPortal.FOLGA -> "FOLGA"
         TipoDiaPortal.NAO_PUBLICADO -> "NAO_PUBLICADO"
         TipoDiaPortal.CODIGO -> "OUTRO"
+        // A página do portal não tem dias com duração e sem horário: isso é do PDF do Planete.
+        TipoDiaPortal.SEM_HORARIO -> "SEM_HORARIO"
     }
 
     private fun horaDe(minutos: Int?): String =

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import pt.haconnect.predit.data.pdf.extrairPalavrasPdf
 import pt.haconnect.predit.data.pdf.extrairTextoPdf
 import pt.haconnect.predit.data.prefs.CodigosAusenciaStore
 import pt.haconnect.predit.data.repository.AusenciaRepository
@@ -39,12 +40,14 @@ import pt.haconnect.predit.domain.importacao.diaRealDaImportacao
 import pt.haconnect.predit.domain.importacao.diasNoMes
 import pt.haconnect.predit.domain.importacao.entraPorOmissao
 import pt.haconnect.predit.domain.importacao.lerPlanetePocket
+import pt.haconnect.predit.domain.importacao.lerPdfPlanete
 import pt.haconnect.predit.domain.importacao.lerPortalIcts
 import pt.haconnect.predit.domain.importacao.lerTabelaPdf
 import pt.haconnect.predit.domain.importacao.parsePdfPlanner
 import pt.haconnect.predit.domain.importacao.planoDaRevisao
 import pt.haconnect.predit.domain.importacao.previsaoDoDia
 import pt.haconnect.predit.domain.importacao.revisaoDoPortal
+import pt.haconnect.predit.domain.importacao.temCabecalhoPlanete
 import pt.haconnect.predit.domain.model.Ausencia
 import pt.haconnect.predit.domain.model.DiaReal
 import pt.haconnect.predit.domain.model.PlanejamentoMes
@@ -262,6 +265,19 @@ class ImportacaoViewModel(
             }
             try {
                 val nome = obterNomeFicheiro(uri, "Horario.pdf")
+
+                // A escala do Planete Online (11 colunas, uma linha por dia) lê-se pelas posições
+                // das palavras: é o que atravessa o francês/A4 e o inglês/Letter. Sem o cabeçalho de
+                // 11 colunas não é esta tabela, e o PDF segue os leitores de sempre.
+                val palavras = extrairPalavrasPdf(uri, getApplication())
+                if (temCabecalhoPlanete(palavras)) {
+                    val leitura = withContext(Dispatchers.Default) { lerPdfPlanete(palavras) }
+                    if (leitura != null) {
+                        mostrarRevisao(nome, leitura)
+                        return@launch
+                    }
+                }
+
                 val texto = extrairTextoPdf(uri, getApplication())
 
                 if (texto.count { !it.isWhitespace() } < MIN_CARACTERES_DE_TEXTO) {
@@ -274,9 +290,10 @@ class ImportacaoViewModel(
                     return@launch
                 }
 
-                // O PDF do Planete Online (uma linha por dia, `mardi 01/12/2026 ...`) segue pela
-                // revisão do portal: tem folgas e códigos de ausência como a página. Os PDFs em
-                // lista vertical (`01-Julho 13:00 21:00`) continuam no parser de sempre.
+                // Um PDF de tabela que o leitor novo não reconheceu (outro cabeçalho) ainda pode ser
+                // a tabela antiga: segue pela revisão do portal, que tem folgas e códigos como a
+                // página. Os PDFs em lista vertical (`01-Julho 13:00 21:00`) continuam no parser de
+                // sempre.
                 val tabela = withContext(Dispatchers.Default) { lerTabelaPdf(texto) }
                 if (tabela != null) {
                     mostrarRevisao(nome, tabela)
