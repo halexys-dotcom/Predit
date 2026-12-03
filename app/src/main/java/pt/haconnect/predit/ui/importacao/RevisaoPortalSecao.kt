@@ -31,7 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import pt.haconnect.predit.domain.importacao.CODIGO_SEM_HORARIO
 import pt.haconnect.predit.domain.importacao.DestinoCodigo
@@ -61,19 +66,64 @@ private const val ALFA_FUNDO_DO_TIPO = 0.22f
 private val FORMATO_DIA_MES: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
 
 /**
- * TODO-AJUDA: o nome do item do menu do Chrome no telemóvel que guarda a página como `.mht`.
+ * Uma linha do cartão de ajuda.
  *
- * O resto da frase está confirmado com o utilizador; este nome fica entre parênteses retos até ele
- * o confirmar no aparelho, para ninguém o tomar por certo. É a única linha a mudar quando ele o
- * disser.
+ * [negritos] são os nomes que o utilizador vê no ecrã de origem — "Schedule", "Print", o botão do
+ * Predit — que ficam a negrito para se encontrarem de relance; o resto fica no peso normal.
  */
-private const val ITEM_DO_MENU_DO_CHROME = "[NOME EXATO NO MENU]"
+private data class LinhaAjuda(val texto: String, val negritos: List<String> = emptyList())
+
+/**
+ * Os passos do cartão de ajuda, pela ordem em que acontecem no telemóvel.
+ *
+ * O caminho normal é o PDF gerado pela própria Planete Pocket; o `.mht` do portal antigo fica na
+ * "Alternativa" do fim, porque só serve a quem não conseguir gerar o PDF.
+ */
+private val PASSOS_DO_FICHEIRO = listOf(
+    LinhaAjuda(
+        texto = "Abre a Planete Pocket e entra em Schedule (ou Planeamento).",
+        negritos = listOf("Schedule")
+    ),
+    LinhaAjuda(
+        texto = "No fundo da página, em Schedule print, escolhe o mês e o ano e toca em Print.",
+        negritos = listOf("Schedule print", "Print")
+    ),
+    LinhaAjuda(texto = "Guarda o PDF."),
+    LinhaAjuda(
+        texto = "Volta ao Predit, toca em Importar escala em formato PDF e abre o ficheiro na " +
+            "pasta Transferências.",
+        negritos = listOf("Importar escala em formato PDF", "Transferências")
+    )
+)
+
+/** A alternativa ao PDF: guardar a página do portal antigo no Chrome e importar o `.mht`. */
+private const val ALTERNATIVA_MHT =
+    "Se não conseguires gerar o PDF, podes guardar a página do portal antigo no Chrome e importar " +
+        "o ficheiro .mht."
+
+/** A linha com o número do passo à frente e os nomes de [LinhaAjuda.negritos] a negrito. */
+private fun LinhaAjuda.comoPasso(numero: Int): AnnotatedString = buildAnnotatedString {
+    val prefixo = "$numero. "
+    append(prefixo)
+    append(texto)
+    negritos.forEach { nome ->
+        var inicio = texto.indexOf(nome)
+        while (inicio >= 0) {
+            addStyle(
+                SpanStyle(fontWeight = FontWeight.Bold),
+                prefixo.length + inicio,
+                prefixo.length + inicio + nome.length
+            )
+            inicio = texto.indexOf(nome, inicio + nome.length)
+        }
+    }
+}
 
 /**
  * O cartão "Como obter o ficheiro", fechado por omissão.
  *
  * Fechado porque quem já sabe o caminho não precisa dele em todos os ecrãs; aberto a um toque,
- * porque quem não sabe não tem como adivinhar que o Chrome guarda a página num ficheiro só.
+ * porque quem não sabe não tem como adivinhar que o PDF sai do fundo da página da Planete Pocket.
  */
 @Composable
 fun CartaoComoObter(modifier: Modifier = Modifier) {
@@ -97,16 +147,34 @@ fun CartaoComoObter(modifier: Modifier = Modifier) {
             }
 
             if (aberto) {
-                Text(
-                    text = "No telemóvel, abre o portal da ICTS no Chrome e entra na página da " +
-                        "tua escala. Toca nos 3 pontos (⋮) no canto superior direito e depois em " +
-                        "$ITEM_DO_MENU_DO_CHROME. O ficheiro fica na pasta 'Transferências'. " +
-                        "Sempre que a escala mudar, transfere a página outra vez. O ficheiro só " +
-                        "é lido neste telemóvel.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
-                )
+                Column(
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    PASSOS_DO_FICHEIRO.forEachIndexed { indice, linha ->
+                        Text(
+                            text = linha.comoPasso(indice + 1),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(
+                                SpanStyle(
+                                    fontWeight = FontWeight.Bold,
+                                    fontStyle = FontStyle.Italic
+                                )
+                            ) {
+                                append("Alternativa: ")
+                            }
+                            append(ALTERNATIVA_MHT)
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

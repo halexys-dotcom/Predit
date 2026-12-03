@@ -264,18 +264,22 @@ fun ImportacaoScreen(
                         formatterData = formatterData
                     )
 
+                    // Sem ficheiro carregado: o PDF da Planete Pocket é o caminho que se anuncia
+                    // primeiro, e a página do portal guardada no Chrome aparece como alternativa —
+                    // é a ordem do cartão "Como obter o ficheiro" logo acima.
                     else -> Column(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.padding(vertical = 24.dp)
                     ) {
                         Text(
-                            text = "Abre o portal da ICTS no Chrome, guarda a página da tua " +
-                                "escala e escolhe aqui o ficheiro (.mht).",
+                            text = "Toca em Importar escala em formato PDF e abre o PDF que a " +
+                                "Planete Pocket gera em Schedule print.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.outline
                         )
                         Text(
-                            text = "Os PDFs antigos do planeador continuam a funcionar.",
+                            text = "Se só tiveres a página do portal guardada no Chrome, toca em " +
+                                "Importar escala do portal e escolhe o ficheiro (.mht).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.outline
                         )
