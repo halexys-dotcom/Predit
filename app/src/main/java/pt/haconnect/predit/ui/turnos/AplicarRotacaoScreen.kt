@@ -24,6 +24,7 @@ import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.posicaoNoCiclo
 import pt.haconnect.predit.domain.model.RotacaoDetalhada
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -296,6 +297,8 @@ fun AplicarRotacaoScreen(
                                 validoDe = validoDeParsed.toEpochDay()
                             ) { sucesso, mensagem ->
                                 if (sucesso) {
+                                    // A rotação reescreveu os turnos dos próximos dias.
+                                    AgendadorAvisos.reagendarEmSegundoPlano(context)
                                     onVoltar()
                                 } else {
                                     mensagemErro = mensagem

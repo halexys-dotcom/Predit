@@ -38,6 +38,7 @@ import pt.haconnect.predit.domain.model.ContratoUtilizador
 import pt.haconnect.predit.domain.model.EstadoCivil
 import pt.haconnect.predit.domain.model.Municipio
 import pt.haconnect.predit.domain.model.RegimeHorario
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.turnos.TextoSemQuebra
 import java.time.LocalDate
 import java.time.Month
@@ -194,6 +195,9 @@ fun ContratoScreen(
                                     aplicarIrsJovem = aplicarIrsJovem
                                 )
                                 viewModel.guardar(c) {
+                                    // O tipo de escala e o ciclo do contrato mudam a projeção: os
+                                    // avisos dos próximos dias têm de acompanhar.
+                                    AgendadorAvisos.reagendarEmSegundoPlano(context)
                                     onVoltar()
                                 }
                             }

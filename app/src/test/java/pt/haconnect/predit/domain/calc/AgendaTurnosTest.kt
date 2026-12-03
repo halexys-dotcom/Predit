@@ -2,6 +2,7 @@ package pt.haconnect.predit.domain.calc
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,11 +14,11 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 
 /**
- * Os avisos de turno: que turno se anuncia, com que palavras e a que horas.
+ * Os avisos de turno: que turno se anuncia, com que palavras e a que horas toca.
  *
- * O que se testa aqui é o que o utilizador lê na notificação e a hora a que ela toca — tudo
- * aritmética. O WorkManager e o canal de notificações não entram: a regra vive em AgendaTurnos.kt,
- * independente do Android.
+ * O que se testa aqui é o que o utilizador lê na notificação e o instante de cada alarme — tudo
+ * aritmética. O AlarmManager, o canal de notificações e o receiver não entram: a regra vive em
+ * AgendaTurnos.kt, independente do Android.
  */
 class AgendaTurnosTest {
 
@@ -50,6 +51,17 @@ class AgendaTurnosTest {
         origem = "PDF",
         posto = posto
     )
+
+    private fun turno(
+        inicioMin: Int = 13 * 60,
+        fimMin: Int = 21 * 60,
+        posto: String? = "CC ES",
+        epochDay: Long = diaDoPdf
+    ) = TurnoDoDia(epochDay = epochDay, inicioMin = inicioMin, fimMin = fimMin, posto = posto)
+
+    // ------------------------------------------------------------------------------------------
+    // Que turno se anuncia
+    // ------------------------------------------------------------------------------------------
 
     @Test fun `dia importado do PDF anuncia o posto e as horas`() {
         val turno = turnoParaAnuncio(
@@ -162,53 +174,132 @@ class AgendaTurnosTest {
         assertNull(turno)
     }
 
-    @Test fun `o titulo da notificacao diz os postos e as horas`() {
-        val turno = TurnoDoDia(diaDoPdf, 13 * 60, 21 * 60, "CC ES")
+    // ------------------------------------------------------------------------------------------
+    // O título: uma linha, com o contexto à frente das horas e sem postos
+    // ------------------------------------------------------------------------------------------
 
-        // Posto e horas na mesma linha: o corpo fica só com o contexto, sem repetir nada.
-        assertEquals("CC ES · 13:00-21:00", turno.titulo)
-        assertEquals("CC ES", turno.postosFormatados)
-        assertEquals("13:00-21:00", turno.horario)
+    @Test fun `o titulo da vespera diz amanha e as horas`() {
+        val titulo = tituloDoAviso(turno(), TipoAviso.VESPERA)
+
+        assertEquals("Amanhã · 13:00-21:00", titulo)
+        // O posto é o que pode ser comprido e o título tem uma linha só: fica no corpo.
+        assertFalse(titulo.contains("CC ES"))
     }
 
-    @Test fun `varios postos ficam separados por barra com espacos`() {
-        // É assim que o dia chega da base de dados: os postos do PDF unidos por " + ".
-        val turno = TurnoDoDia(diaDoPdf, 17 * 60, 7 * 60, "CC CE + PMR ES + FigoM ES")
+    @Test fun `o titulo da hora antes diz daqui a uma hora`() {
+        assertEquals("Daqui a 1 hora · 13:00-21:00", tituloDoAviso(turno(), TipoAviso.HORA_ANTES))
+    }
 
-        assertEquals("CC CE / PMR ES / FigoM ES", turno.postosFormatados)
-        assertEquals("CC CE / PMR ES / FigoM ES · 17:00-07:00", turno.titulo)
+    @Test fun `o aviso de teste nao se anuncia como amanha`() {
+        // O teste pode apanhar o turno de hoje: "Amanhã" seria mentira.
+        assertEquals("Aviso de teste · 13:00-21:00", tituloDoAviso(turno(), TipoAviso.TESTE))
+    }
+
+    @Test fun `um turno que passa a meia-noite mostra as horas dos dois dias`() {
+        val noite = turno(inicioMin = 16 * 60, fimMin = 7 * 60, posto = "FigoM ES")
+
+        assertEquals("16:00-07:00", noite.horario)
+        assertEquals(900, noite.duracaoMin)
+        assertEquals("15 h", noite.duracaoCurta)
+        assertEquals("Amanhã · 16:00-07:00", tituloDoAviso(noite, TipoAviso.VESPERA))
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // O corpo: os postos, e o bigText sem repetir o título
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `com um posto o corpo e o posto e o big text junta a duracao`() {
+        val umPosto = turno(posto = "CC ES")
+
+        assertEquals("CC ES", umPosto.postosFormatados)
+        assertEquals("CC ES", textoDoAviso(umPosto))
+        assertEquals("CC ES\nTurno de 8 h", textoExpandidoDoAviso(umPosto))
+    }
+
+    @Test fun `com tres postos o corpo mostra-os todos separados por barra`() {
+        // É assim que o dia chega da base de dados: os postos do PDF unidos por " + ".
+        val tresPostos = turno(inicioMin = 17 * 60, fimMin = 7 * 60, posto = "CC CE + PMR ES + FigoM ES")
+
+        assertEquals("CC CE / PMR ES / FigoM ES", tresPostos.postosFormatados)
+        assertEquals("CC CE / PMR ES / FigoM ES", textoDoAviso(tresPostos))
+        assertEquals(
+            "CC CE / PMR ES / FigoM ES\nTurno de 14 h",
+            textoExpandidoDoAviso(tresPostos)
+        )
+    }
+
+    @Test fun `sem posto o corpo diz a duracao e nao um posto inventado`() {
+        val semPosto = turno(posto = null)
+
+        assertEquals("", semPosto.postosFormatados)
+        assertEquals("Turno de 8 h", textoDoAviso(semPosto))
+        // Sem postos, o bigText é o mesmo texto: não há uma segunda linha para dizer.
+        assertEquals("Turno de 8 h", textoExpandidoDoAviso(semPosto))
+
+        // Um posto em branco conta como nenhum.
+        assertEquals("", turno(posto = "   ").postosFormatados)
     }
 
     @Test fun `os postos nao se repetem`() {
-        val repetido = TurnoDoDia(diaDoPdf, 13 * 60, 21 * 60, "CC ES + CC ES + PMR ES")
+        val repetido = turno(posto = "CC ES + CC ES + PMR ES")
         assertEquals("CC ES / PMR ES", repetido.postosFormatados)
 
         // Também vale para um texto já separado por barras, com espaços à volta.
-        val comBarras = TurnoDoDia(diaDoPdf, 13 * 60, 21 * 60, "CC ES / PMR ES / CC ES")
+        val comBarras = turno(posto = "CC ES / PMR ES / CC ES")
         assertEquals("CC ES / PMR ES", comBarras.postosFormatados)
     }
 
-    @Test fun `sem posto o titulo fica so com as horas`() {
-        val semPosto = TurnoDoDia(diaDoPdf, 13 * 60, 21 * 60, null)
-        assertEquals("", semPosto.postosFormatados)
-        assertEquals("13:00-21:00", semPosto.titulo)
+    @Test fun `o big text nunca repete o titulo`() {
+        // O Android mostra o título já por cima do bigText: repeti-lo dava a mesma linha duas vezes.
+        listOf(TipoAviso.VESPERA, TipoAviso.HORA_ANTES, TipoAviso.TESTE).forEach { tipo ->
+            listOf(turno(posto = "CC CE + PMR ES"), turno(posto = null)).forEach { turno ->
+                val titulo = tituloDoAviso(turno, tipo)
+                val bigText = textoExpandidoDoAviso(turno)
 
-        assertEquals("13:00-21:00", TurnoDoDia(diaDoPdf, 13 * 60, 21 * 60, "   ").titulo)
+                assertFalse(
+                    "O bigText \"$bigText\" repete o título \"$titulo\"",
+                    bigText.contains(titulo)
+                )
+                assertFalse(bigText.contains(turno.horario))
+            }
+        }
     }
 
-    @Test fun `o corpo da notificacao diz de que dia e o turno`() {
-        // O corpo é curto de propósito: não repete o que o título já diz.
-        assertEquals("Turno de amanhã", MENSAGEM_VESPERA)
-        assertEquals("Turno de hoje", MENSAGEM_HORA_ANTES)
+    // ------------------------------------------------------------------------------------------
+    // Formatação das durações
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `a duracao escreve-se em horas e minutos`() {
+        assertEquals("14 h", formatarDuracaoCurta(840))
+        assertEquals("7 h 30 min", formatarDuracaoCurta(450))
+        assertEquals("8 h", formatarDuracaoCurta(480))
+        assertEquals("30 min", formatarDuracaoCurta(30))
     }
 
-    @Test fun `expandida a notificacao repete o titulo e junta o contexto`() {
-        val turno = TurnoDoDia(diaDoPdf, 17 * 60, 7 * 60, "CC CE + PMR ES")
+    @Test fun `um turno de sete horas e meia diz sete h trinta`() {
+        // 08:00-15:30 sem pausa: 450 minutos, a duração que o texto tem de dizer por extenso.
+        val manha = turno(inicioMin = 8 * 60, fimMin = 15 * 60 + 30, posto = null)
 
-        assertEquals(
-            "CC CE / PMR ES · 17:00-07:00\nTurno de amanhã",
-            avisoExpandido(turno, MENSAGEM_VESPERA)
-        )
+        assertEquals(450, manha.duracaoMin)
+        assertEquals("7 h 30 min", manha.duracaoCurta)
+        assertEquals("Turno de 7 h 30 min", textoDoAviso(manha))
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // O aviso "1 hora antes" só sai se ainda servir para alguma coisa
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `o aviso da hora antes vale entre cinco minutos depois e setenta e cinco antes`() {
+        assertTrue(deveAnunciarHoraAntes(75))
+        assertTrue(deveAnunciarHoraAntes(60))
+        assertTrue(deveAnunciarHoraAntes(1))
+        // O alarme chegou com o turno já a começar por segundos: ainda avisa.
+        assertTrue(deveAnunciarHoraAntes(-5))
+
+        // Muito cedo ou tarde demais não avisa nada.
+        assertFalse(deveAnunciarHoraAntes(76))
+        assertFalse(deveAnunciarHoraAntes(-6))
+        assertFalse(deveAnunciarHoraAntes(300))
     }
 
     @Test fun `um turno da noite conta os minutos ate ao inicio no proprio dia`() {
@@ -220,26 +311,146 @@ class AgendaTurnosTest {
         assertEquals(-300L, minutosAteInicio(diaDoPdf, 16 * 60, agora.withHour(21)))
     }
 
-    @Test fun `so se avisa uma hora antes enquanto falta entre 1 e 60 minutos`() {
-        assertTrue(deveAnunciarHoraAntes(60))
-        assertTrue(deveAnunciarHoraAntes(45))
-        assertTrue(deveAnunciarHoraAntes(1))
-        assertFalse(deveAnunciarHoraAntes(61))
-        assertFalse(deveAnunciarHoraAntes(0))
-        assertFalse(deveAnunciarHoraAntes(-5))
+    // ------------------------------------------------------------------------------------------
+    // Que alarmes se marcam
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `um turno amanha da dois alarmes vinte horas e uma hora antes`() {
+        val amanha = diaDoPdf + 1
+        val agora = LocalDateTime.of(2026, 12, 3, 10, 0)
+
+        val avisos = avisosAMarcar(
+            agora = agora,
+            turnos = mapOf(amanha to turno(epochDay = amanha))
+        )
+
+        assertEquals(
+            listOf(
+                AvisoAgendado(amanha, TipoAviso.VESPERA, LocalDateTime.of(2026, 12, 3, 20, 0)),
+                AvisoAgendado(amanha, TipoAviso.HORA_ANTES, LocalDateTime.of(2026, 12, 4, 12, 0))
+            ),
+            avisos
+        )
+        // Por ordem de disparo: a véspera das 20:00 vem primeiro.
+        assertTrue(avisos[0].instante.isBefore(avisos[1].instante))
     }
 
-    @Test fun `o atraso do pedido periodico acerta a proxima hora`() {
-        // Antes das 20:00 de hoje: o atraso é ainda hoje.
-        val manha = LocalDateTime.of(2026, 12, 3, 10, 0)
-        assertEquals(10 * 60 * 60 * 1000L, atrasoAteHora(20, 0, manha))
+    @Test fun `um turno as meia-noite e meia avisado as vinte e tres e meia da vespera`() {
+        val dia = diaDoPdf + 2
+        val agora = LocalDateTime.of(2026, 12, 3, 10, 0)
 
-        // Depois das 20:00: já só amanhã (23 horas).
-        val noite = LocalDateTime.of(2026, 12, 3, 21, 0)
-        assertEquals(23 * 60 * 60 * 1000L, atrasoAteHora(20, 0, noite))
+        val avisos = avisosAMarcar(
+            agora = agora,
+            turnos = mapOf(dia to turno(inicioMin = 30, fimMin = 8 * 60, posto = null, epochDay = dia))
+        )
 
-        // À hora exata, o alvo tem de ser amanhã — um atraso de 0 disparava o aviso duas vezes.
-        val exato = LocalDateTime.of(2026, 12, 3, 20, 0)
-        assertEquals(24 * 60 * 60 * 1000L, atrasoAteHora(20, 0, exato))
+        // Os dois avisos caem no dia anterior ao turno: às 20:00 e às 23:30.
+        assertEquals(
+            listOf(
+                AvisoAgendado(dia, TipoAviso.VESPERA, LocalDateTime.of(2026, 12, 4, 20, 0)),
+                AvisoAgendado(dia, TipoAviso.HORA_ANTES, LocalDateTime.of(2026, 12, 4, 23, 30))
+            ),
+            avisos
+        )
+    }
+
+    @Test fun `um turno ja comecado hoje nao tem aviso nenhum`() {
+        // Às 15:00 o turno das 13:00 já vai a meio: nem a véspera nem a hora antes fazem sentido.
+        val agora = LocalDateTime.of(2026, 12, 3, 15, 0)
+
+        val avisos = avisosAMarcar(agora = agora, turnos = mapOf(diaDoPdf to turno()))
+
+        assertTrue(avisos.isEmpty())
+    }
+
+    @Test fun `de manha o turno de hoje ainda tem o aviso da hora antes`() {
+        val agora = LocalDateTime.of(2026, 12, 3, 11, 0)
+
+        val avisos = avisosAMarcar(agora = agora, turnos = mapOf(diaDoPdf to turno()))
+
+        // A véspera de ontem às 20:00 já passou; o das 12:00 ainda vem.
+        assertEquals(
+            listOf(AvisoAgendado(diaDoPdf, TipoAviso.HORA_ANTES, LocalDateTime.of(2026, 12, 3, 12, 0))),
+            avisos
+        )
+    }
+
+    @Test fun `um turno fora da janela de dias nao e marcado`() {
+        val agora = LocalDateTime.of(2026, 12, 3, 10, 0)
+        val dentro = diaDoPdf + 2
+        val fora = diaDoPdf + 9
+
+        val avisos = avisosAMarcar(
+            agora = agora,
+            turnos = mapOf(
+                dentro to turno(epochDay = dentro),
+                fora to turno(epochDay = fora)
+            ),
+            dias = 2
+        )
+
+        assertTrue(avisos.all { it.epochDay == dentro })
+        assertEquals(2, avisos.size)
+    }
+
+    @Test fun `os avisos saem por ordem de disparo mesmo com dias trocados no mapa`() {
+        val agora = LocalDateTime.of(2026, 12, 3, 10, 0)
+        val primeiro = diaDoPdf + 1
+        val segundo = diaDoPdf + 2
+
+        val avisos = avisosAMarcar(
+            agora = agora,
+            turnos = mapOf(
+                segundo to turno(epochDay = segundo),
+                primeiro to turno(epochDay = primeiro)
+            )
+        )
+
+        assertEquals(avisos.sortedBy { it.instante }, avisos)
+        assertEquals(4, avisos.size)
+        assertEquals(primeiro, avisos.first().epochDay)
+    }
+
+    @Test fun `sem turnos nao se marca nada`() {
+        assertTrue(avisosAMarcar(LocalDateTime.of(2026, 12, 3, 10, 0), emptyMap()).isEmpty())
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // O código de cada alarme
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `o request code distingue o dia e o tipo`() {
+        assertNotEquals(
+            requestCode(diaDoPdf, TipoAviso.VESPERA),
+            requestCode(diaDoPdf, TipoAviso.HORA_ANTES)
+        )
+        assertNotEquals(
+            requestCode(diaDoPdf, TipoAviso.VESPERA),
+            requestCode(diaDoPdf, TipoAviso.TESTE)
+        )
+        assertNotEquals(
+            requestCode(diaDoPdf, TipoAviso.VESPERA),
+            requestCode(diaDoPdf + 1, TipoAviso.VESPERA)
+        )
+    }
+
+    @Test fun `o request code do mesmo dia e tipo e sempre o mesmo`() {
+        // É esta estabilidade que deixa cancelar o alarme sem guardar nada: pede-se o mesmo código.
+        assertEquals(
+            requestCode(diaDoPdf, TipoAviso.VESPERA),
+            requestCode(diaDoPdf, TipoAviso.VESPERA)
+        )
+        assertEquals(
+            requestCode(diaDoPdf, TipoAviso.HORA_ANTES),
+            requestCode(diaDoPdf, TipoAviso.HORA_ANTES)
+        )
+    }
+
+    @Test fun `os request codes de uma janela de oito dias nao colidem`() {
+        val codigos = (diaDoPdf..(diaDoPdf + DIAS_DE_AVISOS))
+            .flatMap { dia -> TipoAviso.values().map { tipo -> requestCode(dia, tipo) } }
+
+        assertEquals((DIAS_DE_AVISOS + 1) * TipoAviso.values().size, codigos.size)
+        assertEquals(codigos.size, codigos.toSet().size)
     }
 }

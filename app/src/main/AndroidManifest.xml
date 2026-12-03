@@ -2,11 +2,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <!--
-        Avisos de turno (vespera as 20:00 e 1 hora antes). A partir do Android 13 a permissao e
-        pedida em runtime, no ecra Mais -> Notificacoes de Turno; nas versoes anteriores basta a
-        declaracao. O WorkManager ja declara RECEIVE_BOOT_COMPLETED no seu proprio manifest.
+        Avisos de turno (vespera as 20:00 e 1 hora antes).
+
+        POST_NOTIFICATIONS: a partir do Android 13 a permissao e pedida em runtime, no ecra Mais ->
+        Notificacoes de Turno; nas versoes anteriores basta a declaracao.
+
+        RECEIVE_BOOT_COMPLETED: os alarmes do AlarmManager perdem-se no reinicio; sem esta permissao
+        o ReagendarAvisosReceiver nao recebia o BOOT_COMPLETED e os avisos morriam no primeiro
+        reinicio.
+
+        SCHEDULE_EXACT_ALARM: e a que permite setExactAndAllowWhileIdle a partir do Android 12. O
+        sistema pode concedê-la por omissao e o utilizador pode retirá-la em "Alarmes e lembretes";
+        sem ela os avisos sao marcados na mesma, mas podem chegar uns minutos atrasados. NAO se usa
+        USE_EXACT_ALARM: a Play Store so a aceita em apps de despertador e de calendario, e podia
+        recusar a versao.
     -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:name=".PreditApplication"
@@ -39,6 +52,30 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
+
+        <!--
+            O alarme de um turno a tocar. exported="false": so o AlarmManager desta app lhe fala.
+        -->
+        <receiver
+            android:name=".ui.notificacoes.AvisoTurnoReceiver"
+            android:exported="false" />
+
+        <!--
+            Repoe os alarmes que o sistema perde: reinicio, atualizacao da app, mudanca de hora ou de
+            fuso, e a permissao dos alarmes exatos a mudar. exported="true" porque as acoes vem do
+            sistema; o filtro limita o que lhe podem pedir.
+        -->
+        <receiver
+            android:name=".ui.notificacoes.ReagendarAvisosReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

@@ -20,15 +20,25 @@ import java.io.IOException
  * preferência do utilizador, não um dado do domínio — o esquema Room não muda por causa de um
  * interruptor.
  *
- * O valor guardado não é a fonte da verdade do agendamento (essa é o WorkManager, que persiste os
- * pedidos): é o que diz à app, no arranque, se deve voltar a agendá-los. Um telemóvel que limpe os
- * dados do WorkManager — ou uma versão nova da app a instalar-se por cima — perde os pedidos mas
- * não a escolha do utilizador.
+ * A fonte da verdade do agendamento são os alarmes do `AlarmManager`, e esses não se leem de volta:
+ * quem quiser saber o que está marcado pergunta ao sistema (`adb shell dumpsys alarm`). Aqui fica a
+ * escolha do utilizador — que decide se os alarmes se marcam ou não — e a marca da limpeza única do
+ * WorkManager da versão anterior (ver [limpezaDoWorkManagerFeita]).
  */
 private val Context.prefsNotificacoes: DataStore<Preferences> by
     preferencesDataStore(name = "notificacoes")
 
 private val CHAVE_LIGADAS = booleanPreferencesKey("ligadas")
+
+/**
+ * Se a limpeza única dos pedidos antigos do WorkManager já foi feita.
+ *
+ * Até à versão anterior os avisos eram três pedidos do WorkManager. Esses pedidos continuam
+ * guardados na base de dados do WorkManager depois de a app atualizar, e correriam em paralelo com
+ * os alarmes novos — o utilizador via o mesmo aviso duas vezes. A limpeza faz-se uma vez por
+ * instalação e fica marcada aqui.
+ */
+private val CHAVE_LIMPEZA_WORKMANAGER = booleanPreferencesKey("limpeza_workmanager")
 
 class NotificacoesStore(private val context: Context) {
 
@@ -44,5 +54,17 @@ class NotificacoesStore(private val context: Context) {
 
     suspend fun definir(ligadas: Boolean) {
         context.prefsNotificacoes.edit { prefs -> prefs[CHAVE_LIGADAS] = ligadas }
+    }
+
+    /** Se os pedidos antigos do WorkManager já foram cancelados nesta instalação. */
+    suspend fun limpezaDoWorkManagerFeita(): Boolean = context.prefsNotificacoes.data
+        .catch { e ->
+            if (e is IOException) emit(emptyPreferences()) else throw e
+        }
+        .map { prefs -> prefs[CHAVE_LIMPEZA_WORKMANAGER] ?: false }
+        .first()
+
+    suspend fun marcarLimpezaDoWorkManager() {
+        context.prefsNotificacoes.edit { prefs -> prefs[CHAVE_LIMPEZA_WORKMANAGER] = true }
     }
 }

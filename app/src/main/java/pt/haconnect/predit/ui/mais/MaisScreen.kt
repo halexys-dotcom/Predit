@@ -35,7 +35,7 @@ import pt.haconnect.predit.PreditApplication
 import pt.haconnect.predit.R
 import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.ContratoRepository
-import pt.haconnect.predit.ui.notificacoes.AgendadorNotificacoes
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.notificacoes.NotificationHelper
 import pt.haconnect.predit.ui.turnos.BadgeStatus
 import kotlinx.coroutines.launch
@@ -61,8 +61,9 @@ fun MaisScreen(
 
     val dataNula = contrato?.dataAdmissao == null
 
-    // Avisos de turno: a preferência (ligada/desligada) vive no DataStore e o agendamento no
-    // WorkManager. Este ecrã só a liga, desliga e pede a permissão do Android 13+.
+    // Avisos de turno: a preferência (ligada/desligada) vive no DataStore e os alarmes no
+    // AlarmManager. Este ecrã só a liga, desliga e pede as permissões do Android (notificações no
+    // 13+ e "Alarmes e lembretes" no 12+).
     val notificacoesStore = remember(context) { NotificacoesStore(context) }
     val avisosLigados by notificacoesStore.observar().collectAsState(initial = false)
     val scope = rememberCoroutineScope()
@@ -72,24 +73,43 @@ fun MaisScreen(
     var permissaoRecusada by remember { mutableStateOf(false) }
     var resultadoDoTeste by remember { mutableStateOf<String?>(null) }
 
+    // Android 12+: sem "Alarmes e lembretes" os avisos são marcados na mesma, mas o sistema pode
+    // atrasá-los uns minutos. O valor é relido quando se volta das Definições (ver o launcher).
+    var alarmesExatosPermitidos by remember { mutableStateOf(AgendadorAvisos.podeMarcarExatos(context)) }
+
     val pedidoDePermissao = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { concedida ->
         if (concedida) {
             permissaoRecusada = false
-            AgendadorNotificacoes.agendar(context)
-            scope.launch { notificacoesStore.definir(true) }
+            scope.launch {
+                // Primeiro a preferência: o reagendar lê-a para saber se marca alguma coisa.
+                notificacoesStore.definir(true)
+                AgendadorAvisos.reagendar(context)
+            }
         } else {
             permissaoRecusada = true
             scope.launch { notificacoesStore.definir(false) }
         }
     }
 
+    val pedidoDeAlarmesExatos = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        // Voltámos das Definições: a permissão pode ter mudado, e com ela a exatidão dos alarmes.
+        alarmesExatosPermitidos = AgendadorAvisos.podeMarcarExatos(context)
+        if (alarmesExatosPermitidos) {
+            scope.launch { AgendadorAvisos.reagendar(context) }
+        }
+    }
+
     val ligarAvisos: () -> Unit = {
         if (NotificationHelper.podeNotificar(context)) {
             permissaoRecusada = false
-            AgendadorNotificacoes.agendar(context)
-            scope.launch { notificacoesStore.definir(true) }
+            scope.launch {
+                notificacoesStore.definir(true)
+                AgendadorAvisos.reagendar(context)
+            }
         } else {
             // Só o Android 13+ tem permissão de notificações a pedir em runtime.
             pedidoDePermissao.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -97,7 +117,7 @@ fun MaisScreen(
     }
 
     val desligarAvisos: () -> Unit = {
-        AgendadorNotificacoes.cancelar(context)
+        AgendadorAvisos.cancelarTodos(context)
         resultadoDoTeste = null
         scope.launch { notificacoesStore.definir(false) }
     }
@@ -445,7 +465,7 @@ fun MaisScreen(
                             TextButton(
                                 onClick = {
                                     scope.launch {
-                                        val mostrou = AgendadorNotificacoes.mostrarAvisoDeTeste(context)
+                                        val mostrou = AgendadorAvisos.mostrarAvisoDeTeste(context)
                                         resultadoDoTeste = if (mostrou) {
                                             "Aviso enviado."
                                         } else {
@@ -465,7 +485,68 @@ fun MaisScreen(
                                 )
                             }
                         }
+
+                        // O teste que interessa: o alarme a sério, a uma hora certa, com o
+                        // telemóvel bloqueado. O de cima mostra a notificação sem passar pelo
+                        // AlarmManager e sem provar nada sobre o Doze.
+                        TextButton(
+                            onClick = {
+                                scope.launch {
+                                    val marcou = AgendadorAvisos.testarDaqui1Minuto(context)
+                                    resultadoDoTeste = if (marcou) {
+                                        "Aviso marcado para daqui a 1 minuto."
+                                    } else {
+                                        "Não há turno para anunciar."
+                                    }
+                                }
+                            }
+                        ) {
+                            Text("Testar daqui a 1 minuto")
+                        }
+
+                        Text(
+                            text = "Bloqueia o telemóvel e espera 1 minuto. Se o aviso não chegar, " +
+                                "vê a nota abaixo.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (!alarmesExatosPermitidos) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Para os avisos chegarem à hora certa, permite Alarmes e " +
+                                        "lembretes",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                TextButton(
+                                    onClick = {
+                                        AgendadorAvisos.intentDeAlarmesExatos(context)
+                                            ?.let { pedidoDeAlarmesExatos.launch(it) }
+                                    }
+                                ) {
+                                    Text("Permitir")
+                                }
+                            }
+                        }
                     }
+
+                    // Nota fixa: o caminho é do Honor, onde a gestão de bateria fecha a app e os
+                    // alarmes só tocam com a app em segundo plano permitida. Noutras marcas os
+                    // menus chamam-se de outra maneira, por isso o texto diz o telemóvel ("Se os
+                    // avisos não chegarem...").
+                    Text(
+                        text = "Se os avisos não chegarem com o telemóvel bloqueado: Definições › " +
+                            "Bateria › Início de aplicações › Predit › Gerir manualmente, e liga as " +
+                            "três opções.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

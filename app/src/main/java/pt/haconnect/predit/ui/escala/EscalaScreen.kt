@@ -50,6 +50,7 @@ import pt.haconnect.predit.domain.calc.abreviarPosto
 import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.formatarHoraMin
 import pt.haconnect.predit.domain.model.CategoriaTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.turnos.CelulaTipoTurno
 import pt.haconnect.predit.ui.turnos.TextoSemQuebra
 import pt.haconnect.predit.ui.turnos.nomeFormatado
@@ -671,6 +672,8 @@ fun EscalaScreen(
                             ausenciaParaRemoverId = null
                             viewModel.removerAusencia(id) {
                                 diaSelecionadoParaDetalhe = null
+                                // Os dias da ausência voltam a ter turno: os avisos também.
+                                AgendadorAvisos.reagendarEmSegundoPlano(context)
                             }
                         }
                     ) {

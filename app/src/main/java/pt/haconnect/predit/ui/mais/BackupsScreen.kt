@@ -22,6 +22,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pt.haconnect.predit.PreditApplication
 import pt.haconnect.predit.domain.model.BackupInfo
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.ZoneId
@@ -173,6 +174,11 @@ fun BackupsScreen(onVoltar: () -> Unit) {
                 onConfirmar = {
                     paraRestaurar = null
                     viewModel.restaurar(backup) {
+                        // Os avisos de turno anunciam a escala que está na BD, e esta vai ser
+                        // substituída pelo backup no arranque seguinte: um alarme marcado agora
+                        // dispararia com os turnos antigos. Cancela-se aqui; o PreditApplication
+                        // volta a marcá-los no arranque, já com os dados restaurados.
+                        AgendadorAvisos.cancelarTodos(context)
                         scope.launch {
                             snackbarHostState.showSnackbar("Backup marcado. A reiniciar…")
                             delay(1_000L)
@@ -210,6 +216,9 @@ fun BackupsScreen(onVoltar: () -> Unit) {
                     TextButton(onClick = {
                         uriParaRestaurar = null
                         viewModel.importarDe(uri) {
+                            // Tal como no restauro interno: a escala vai ser substituída no
+                            // arranque seguinte, por isso os avisos marcados deixam de valer.
+                            AgendadorAvisos.cancelarTodos(context)
                             scope.launch {
                                 snackbarHostState.showSnackbar("Backup importado. A reiniciar...")
                                 delay(1_000L)

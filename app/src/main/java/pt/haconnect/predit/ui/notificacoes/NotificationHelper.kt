@@ -8,8 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -17,8 +15,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import pt.haconnect.predit.MainActivity
 import pt.haconnect.predit.R
+import pt.haconnect.predit.domain.calc.TipoAviso
 import pt.haconnect.predit.domain.calc.TurnoDoDia
-import pt.haconnect.predit.domain.calc.avisoExpandido
+import pt.haconnect.predit.domain.calc.textoDoAviso
+import pt.haconnect.predit.domain.calc.textoExpandidoDoAviso
+import pt.haconnect.predit.domain.calc.tituloDoAviso
 
 /**
  * O canal e a construção das notificações de turno.
@@ -26,10 +27,12 @@ import pt.haconnect.predit.domain.calc.avisoExpandido
  * Um canal só para os avisos de turno (e não o canal `default` do sistema): quem quiser silenciar
  * estes lembretes fá-lo nas Definições sem perder os avisos de atualização da app.
  *
- * O ícone grande é o da app, a cores, à direita da notificação. O ícone pequeno (o da barra de
- * estado) tem de ser uma silhueta: o Android usa o canal alfa e pinta-o de branco. O
- * `ic_launcher.png` é opaco (fundo incluído) e apareceria como um quadrado branco; o
- * `ic_launcher_foreground.png` é o mesmo logo sem fundo, e é esse que serve.
+ * O ícone pequeno (o da barra de estado) tem de ser uma silhueta: o Android usa o canal alfa e
+ * pinta-o de branco. O `ic_launcher.png` é opaco (fundo incluído) e apareceria como um quadrado
+ * branco; o `ic_launcher_foreground.png` é o mesmo logo sem fundo, e é esse que serve.
+ *
+ * **Não há ícone grande.** Havia, e era o mesmo logo: num Honor o sistema desenha-o também do lado
+ * esquerdo, e a notificação mostrava o ícone duas vezes. O ícone pequeno já identifica a app.
  */
 object NotificationHelper {
 
@@ -77,19 +80,21 @@ object NotificationHelper {
     /**
      * Mostra um aviso de turno.
      *
-     * O título é só o posto ("CC CE / PMR ES"), o corpo as horas e o contexto ("17:00-07:00 ·
-     * Turno de amanhã") e, ao expandir, o `BigTextStyle` repete os postos por cima do corpo — é a
-     * única forma de um título comprido poder ser lido por inteiro.
+     * O título é o contexto e as horas ("Amanhã · 17:00-07:00"), o texto os postos ("CC CE / PMR ES
+     * / FigoM ES") e, ao expandir, o `BigTextStyle` mostra-os inteiros com a duração por baixo
+     * ("… \nTurno de 14 h"). O título nunca se repete no `bigText`.
      *
-     * Sem permissão não faz nada (e regista-o): um worker não pode pedir permissões, e rebentar por
-     * causa disso perderia o agendamento seguinte.
+     * [tipo] decide o título: o aviso da véspera diz "Amanhã", o de 1 hora antes "Daqui a 1 hora".
+     *
+     * Sem permissão não faz nada (e regista-o): um alarme não pode pedir permissões, e rebentar por
+     * causa disso perderia o aviso seguinte.
      */
     @SuppressLint("MissingPermission")
     fun mostrarNotificacaoTurno(
         context: Context,
         id: Int,
         turno: TurnoDoDia,
-        mensagem: String
+        tipo: TipoAviso
     ) {
         if (!podeNotificar(context)) {
             Log.i(TAG, "Aviso de turno não mostrado: sem permissão de notificações")
@@ -108,12 +113,15 @@ object NotificationHelper {
 
         val notificacao = NotificationCompat.Builder(context, CANAL_TURNOS)
             .setSmallIcon(R.mipmap.ic_launcher_foreground)
-            .setLargeIcon(iconeDaLancher(context))
-            // "CC CE / PMR ES · 17:00-07:00": posto e horas numa linha, sem repetir nada no corpo.
-            .setContentTitle(turno.titulo)
-            .setContentText(mensagem)
-            // Expandida: o mesmo título e, por baixo, o contexto — o corpo curto já não se repete.
-            .setStyle(NotificationCompat.BigTextStyle().bigText(avisoExpandido(turno, mensagem)))
+            // "Amanhã · 17:00-07:00": uma linha, que cabe sempre.
+            .setContentTitle(tituloDoAviso(turno, tipo))
+            // "CC CE / PMR ES / FigoM ES" — os postos, ou a duração quando não há posto.
+            .setContentText(textoDoAviso(turno))
+            // Expandida: os postos inteiros e a duração, sem o título por cima outra vez.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(textoExpandidoDoAviso(turno)))
+            // O Android trata-o como um lembrete: prioridade e agrupamento certos, e o modo
+            // silencioso do sistema pode adiá-lo em vez de o deitar fora.
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true)
             .setContentIntent(abrirApp)
@@ -125,23 +133,5 @@ object NotificationHelper {
             // A permissão pode ser retirada entre a verificação e o notify.
             Log.w(TAG, "Aviso de turno não mostrado", e)
         }
-    }
-
-    /**
-     * O ícone da app a cores, para o lado direito da notificação.
-     *
-     * Não se usa `BitmapFactory.decodeResource`: a partir do Android 8 o `R.mipmap.ic_launcher` é
-     * um *adaptive icon* (XML, `mipmap-anydpi-v26`), não um PNG, e o `BitmapFactory` devolve `null`
-     * — a notificação ficava sem ícone. Desenhar o drawable num bitmap funciona nos dois casos (XML
-     * no 8+, PNG antes disso).
-     */
-    private fun iconeDaLancher(context: Context): Bitmap? {
-        val drawable = ContextCompat.getDrawable(context, R.mipmap.ic_launcher) ?: return null
-        val lado = maxOf(drawable.intrinsicWidth, drawable.intrinsicHeight).coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(lado, lado, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        drawable.setBounds(0, 0, lado, lado)
-        drawable.draw(canvas)
-        return bitmap
     }
 }

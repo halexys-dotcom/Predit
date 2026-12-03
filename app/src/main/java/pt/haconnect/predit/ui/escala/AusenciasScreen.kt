@@ -25,6 +25,7 @@ import pt.haconnect.predit.data.repository.AusenciaRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.model.Ausencia
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.turnos.TextoSemQuebra
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -113,6 +114,8 @@ fun AusenciasScreen(
                             ausenciaParaRemover = null
                             scope.launch {
                                 ausenciaRepository.apagar(id)
+                                // Os dias que estavam ausentes voltam a ter turno.
+                                AgendadorAvisos.reagendarEmSegundoPlano(context)
                             }
                         }
                     ) {

@@ -19,9 +19,10 @@ class TurnosViewModel(private val repository: TipoTurnoRepository) : ViewModel()
             initialValue = emptyList()
         )
 
-    fun salvarTipoTurno(tipo: TipoTurno) {
+    fun salvarTipoTurno(tipo: TipoTurno, onConcluido: () -> Unit = {}) {
         viewModelScope.launch {
             repository.salvar(tipo)
+            onConcluido()
         }
     }
 

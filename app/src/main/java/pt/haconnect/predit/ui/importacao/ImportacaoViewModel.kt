@@ -52,6 +52,7 @@ import pt.haconnect.predit.domain.model.Ausencia
 import pt.haconnect.predit.domain.model.DiaReal
 import pt.haconnect.predit.domain.model.PlanejamentoMes
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import java.io.ByteArrayOutputStream
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -535,6 +536,11 @@ class ImportacaoViewModel(
                         dataImportacao = System.currentTimeMillis()
                     )
                 )
+
+                // A escala destes dias acabou de mudar: os alarmes da janela têm de passar a ser os
+                // novos. Em segundo plano: a importação está feita e um erro de agendamento não pode
+                // estragá-la.
+                AgendadorAvisos.reagendarEmSegundoPlano(getApplication())
 
                 _uiState.update {
                     it.copy(

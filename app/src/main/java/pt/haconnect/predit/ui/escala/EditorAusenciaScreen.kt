@@ -37,6 +37,7 @@ import pt.haconnect.predit.domain.calc.projetarDia
 import pt.haconnect.predit.domain.model.Ausencia
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.turnos.calcularCorTexto
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -187,6 +188,8 @@ fun EditorAusenciaScreen(
                                             nota = nota.trim().ifEmpty { null }
                                         )
                                     )
+                                    // A ausência tira os turnos destes dias: os avisos deles saem.
+                                    AgendadorAvisos.reagendarEmSegundoPlano(context)
                                     onVoltar()
                                 }
                             }

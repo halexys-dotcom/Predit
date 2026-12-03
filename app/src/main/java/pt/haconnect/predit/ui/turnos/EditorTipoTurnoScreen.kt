@@ -31,6 +31,7 @@ import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.formatarHoraMin
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 
 /**
  * 12c D — paleta expandida de 8 para 24 cores (3 linhas de 8 no FlowRow do editor).
@@ -241,8 +242,12 @@ fun EditorTipoTurnoScreen(
                                     categoria = categoria,
                                     ativo = ativo
                                 )
-                            )
-                            onVoltar()
+                            ) {
+                                // As horas do turno mudaram: todos os avisos marcados para ele estão
+                                // com as horas antigas.
+                                AgendadorAvisos.reagendarEmSegundoPlano(context)
+                                onVoltar()
+                            }
                         },
                         modifier = Modifier.padding(end = 8.dp)
                     ) {

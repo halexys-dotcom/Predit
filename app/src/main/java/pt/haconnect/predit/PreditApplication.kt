@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.work.WorkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -25,7 +26,7 @@ import pt.haconnect.predit.data.repository.CicloJornadaRepository
 import pt.haconnect.predit.data.repository.PlanejamentoMesRepository
 import pt.haconnect.predit.data.repository.ReciboRepository
 import pt.haconnect.predit.domain.model.CategoriaTurno
-import pt.haconnect.predit.ui.notificacoes.AgendadorNotificacoes
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import java.time.LocalDate
 
 class PreditApplication : Application() {
@@ -119,13 +120,14 @@ class PreditApplication : Application() {
         // Tarefas de segundo plano do arranque: os avisos de turno (se ligados) e o auto-backup.
         // Nenhuma segura a UI, e nenhuma pode impedir a app de abrir.
         CoroutineScope(Dispatchers.IO).launch {
-            // Avisos de turno: se o utilizador os ligou, volta a marcá-los. O WorkManager persiste
-            // os pedidos, mas isto recupera quem tenha limpo os dados dele ou instalado a app por
-            // cima de uma versão anterior; é idempotente (enqueueUnique*).
+            // Avisos de turno. Os alarmes do AlarmManager perdem-se num reinício do telemóvel e numa
+            // atualização da app — o ReagendarAvisosReceiver trata desses dois casos —, mas voltar a
+            // marcá-los aqui é idempotente e apanha também quem tenha limpado os alarmes do sistema.
+            // Primeiro a limpeza única dos pedidos do WorkManager da versão anterior, senão os dois
+            // mecanismos corriam em paralelo e o aviso saía duas vezes.
             try {
-                if (NotificacoesStore(this@PreditApplication).ligadas()) {
-                    AgendadorNotificacoes.agendar(this@PreditApplication)
-                }
+                limparWorkManagerDosAvisos()
+                AgendadorAvisos.reagendar(this@PreditApplication)
             } catch (e: Exception) {
                 // Um DataStore ilegível não pode levar consigo o auto-backup abaixo.
                 Log.w("Predit", "Não foi possível reagendar os avisos de turno", e)
@@ -147,6 +149,32 @@ class PreditApplication : Application() {
                 }
             }
         }
+    }
+
+    /**
+     * Cancela, uma vez por instalação, os pedidos do WorkManager que faziam os avisos de turno.
+     *
+     * Os avisos passaram ao [android.app.AlarmManager] (uma hora certa, mesmo em Doze). Mas os
+     * pedidos antigos vivem na base de dados do WorkManager e sobrevivem à atualização da app: sem
+     * esta limpeza, o `NotificacaoVesperaWorker` continuava a acordar às 20:00 e o utilizador via o
+     * aviso da véspera duas vezes. Os nomes são os que o `AgendadorNotificacoes` usava.
+     *
+     * A marca fica nas preferências (e não numa verificação dos pedidos) porque cancelar um pedido
+     * que já não existe é barato, mas correr isto em cada arranque não é preciso. Se o WorkManager
+     * não estiver disponível, a exceção sobe: a marca não é escrita e a próxima abertura tenta outra
+     * vez.
+     */
+    private suspend fun limparWorkManagerDosAvisos() {
+        val store = NotificacoesStore(this)
+        if (store.limpezaDoWorkManagerFeita()) return
+
+        val workManager = WorkManager.getInstance(this)
+        workManager.cancelUniqueWork("notificacoes_vespera")
+        workManager.cancelUniqueWork("notificacoes_planeador")
+        workManager.cancelUniqueWork("notificacoes_planeador_hoje")
+        workManager.cancelAllWorkByTag("notificacoes_hora_antes")
+
+        store.marcarLimpezaDoWorkManager()
     }
 
     private suspend fun garantirContratoInicial() {

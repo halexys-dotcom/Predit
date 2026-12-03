@@ -12,18 +12,48 @@ import java.time.LocalDateTime
  * Os avisos de turno (véspera às 20:00 e 1 hora antes).
  *
  * Tudo o que aqui está é aritmética e formatação: não conhece Android, base de dados nem
- * WorkManager. É essa separação que permite testar num JVM o que o utilizador vai ler na
+ * AlarmManager. É essa separação que permite testar num JVM o que o utilizador vai ler na
  * notificação — o texto, a hora a que toca e o turno que ele anuncia — sem emulador.
  *
- * Quem junta os dados é o [pt.haconnect.predit.data.repository.TurnoDoDiaRepository]; quem os
- * transforma em notificação são os workers de `ui/notificacoes`.
+ * Quem junta os dados é o [pt.haconnect.predit.data.repository.TurnoDoDiaRepository]; quem marca
+ * os alarmes é o `AgendadorAvisos`, e quem os transforma em notificação é o `AvisoTurnoReceiver`
+ * (ambos em `ui/notificacoes`).
  */
+
+/**
+ * Os dois avisos recorrentes e o aviso pedido à mão no ecrã Mais.
+ *
+ * A ordem faz parte do contrato: [requestCode] soma o ordinal, por isso um tipo novo entra no
+ * fim e nunca à frente dos que já existem.
+ */
+enum class TipoAviso { VESPERA, HORA_ANTES, TESTE }
+
+/**
+ * Um alarme a marcar: o dia que ele anuncia, o tipo e o instante exato.
+ *
+ * [epochDay] é o dia **do turno** (não o do disparo): é o que o receiver volta a ler na base de
+ * dados e o que identifica o aviso na hora de o cancelar.
+ */
+data class AvisoAgendado(
+    val epochDay: Long,
+    val tipo: TipoAviso,
+    val instante: LocalDateTime
+)
+
+/** Hora do aviso da véspera. O pedido do utilizador: 20:00 do dia anterior ao turno. */
+const val HORA_VESPERA = 20
+
+/** Quantos minutos antes da entrada toca o segundo aviso. */
+const val MINUTOS_ANTES_DO_TURNO = 60L
+
+/** Até quantos dias à frente se marcam avisos. A janela anda um dia por cada aviso disparado. */
+const val DIAS_DE_AVISOS = 8
 
 /**
  * O turno que uma notificação anuncia: as horas e o posto do dia.
  *
- * [posto] é `null` quando não se sabe qual é. Não se inventa um nome: o título fica só com as
- * horas, que é informação verdadeira.
+ * [posto] é `null` quando não se sabe qual é. Não se inventa um nome: o texto fica com a duração
+ * ("Turno de 8 h"), que é informação verdadeira.
  */
 data class TurnoDoDia(
     val epochDay: Long,
@@ -37,6 +67,9 @@ data class TurnoDoDia(
     /** Duração sem pausa: um aviso é um lembrete, não um recibo. */
     val duracaoMin: Int get() = duracaoMinutos(inicioMin, fimMin, 0)
 
+    /** A duração como o aviso a escreve: "14 h", "8 h", "7 h 30 min". */
+    val duracaoCurta: String get() = formatarDuracaoCurta(duracaoMin)
+
     /**
      * Os postos do dia prontos a ler: "CC CE / PMR ES / FigoM ES".
      *
@@ -45,14 +78,6 @@ data class TurnoDoDia(
      * como uma lista e não deixa um "+" a fazer lembrar uma soma.
      */
     val postosFormatados: String get() = formatarPostos(posto)
-
-    /**
-     * O título da notificação: postos e horas, "CC CE / PMR ES / FigoM ES · 17:00-07:00".
-     *
-     * Sem posto conhecido fica só o horário ("17:00-07:00") — um aviso sem título não se lê.
-     */
-    val titulo: String
-        get() = if (postosFormatados.isEmpty()) horario else "$postosFormatados · $horario"
 }
 
 /**
@@ -131,21 +156,59 @@ private fun postoDoTurno(posto: String?, tipoProjetado: TipoTurno?): String? =
         ?: tipoProjetado?.nome?.takeIf { it.isNotBlank() }
 
 /**
- * O contexto do aviso da véspera. É o corpo da notificação: o título já diz posto e horas
- * ("CC CE / PMR ES · 17:00-07:00"), por isso aqui não se repete nada disso.
+ * O título do aviso: uma linha, que cabe sempre, e o contexto à frente das horas.
+ *
+ * "Amanhã · 17:00-07:00" na véspera, "Daqui a 1 hora · 17:00-07:00" uma hora antes. Os postos
+ * saíram daqui de propósito: são o que pode ser comprido ("CC CE / PMR ES / FigoM ES") e o título
+ * tem uma linha só. O corpo é que os mostra, inteiros.
+ *
+ * O aviso de teste anuncia-se como tal: pode apanhar o turno de hoje (amanhã não tem nenhum), e
+ * "Amanhã" seria mentira.
  */
-const val MENSAGEM_VESPERA = "Turno de amanhã"
-
-/** O contexto do aviso de 1 hora antes. Ver [MENSAGEM_VESPERA]. */
-const val MENSAGEM_HORA_ANTES = "Turno de hoje"
+fun tituloDoAviso(turno: TurnoDoDia, tipo: TipoAviso): String = when (tipo) {
+    TipoAviso.VESPERA -> "Amanhã · ${turno.horario}"
+    TipoAviso.HORA_ANTES -> "Daqui a 1 hora · ${turno.horario}"
+    TipoAviso.TESTE -> "Aviso de teste · ${turno.horario}"
+}
 
 /**
- * O que a notificação mostra quando se arrasta para expandir: o título e, por baixo, o contexto.
+ * O texto da notificação recolhida: os postos do dia, ou a duração quando não se sabe o posto.
  *
- * "CC CE / PMR ES · 17:00-07:00\nTurno de amanhã". O corpo curto não entra aqui: quando há
- * `bigText`, o Android mostra-o em vez do `contentText`.
+ * "CC CE / PMR ES / FigoM ES" — e "Turno de 8 h" num dia sem posto conhecido, que é a única
+ * coisa verdadeira que resta para dizer.
  */
-fun avisoExpandido(turno: TurnoDoDia, mensagem: String): String = "${turno.titulo}\n$mensagem"
+fun textoDoAviso(turno: TurnoDoDia): String =
+    turno.postosFormatados.ifEmpty { "Turno de ${turno.duracaoCurta}" }
+
+/**
+ * O texto da notificação expandida: os postos completos e, por baixo, a duração.
+ *
+ * "CC CE / PMR ES / FigoM ES\nTurno de 14 h". Nunca inclui o título — o Android mostra-o já por
+ * cima do `bigText`, e repeti-lo dava a mesma linha duas vezes no ecrã. Sem posto conhecido é o
+ * mesmo texto da notificação recolhida.
+ */
+fun textoExpandidoDoAviso(turno: TurnoDoDia): String =
+    if (turno.postosFormatados.isEmpty()) {
+        textoDoAviso(turno)
+    } else {
+        "${turno.postosFormatados}\nTurno de ${turno.duracaoCurta}"
+    }
+
+/**
+ * A duração em horas e minutos: 450 -> "7 h 30 min", 840 -> "14 h", 30 -> "30 min".
+ *
+ * Ao contrário do [formatarHoraMin], que escreve "07:30" para o relógio, aqui lê-se "7 h 30 min":
+ * é uma duração, não uma hora do dia.
+ */
+fun formatarDuracaoCurta(minutos: Int): String {
+    val horas = minutos / 60
+    val resto = minutos % 60
+    return when {
+        resto == 0 -> "$horas h"
+        horas == 0 -> "$resto min"
+        else -> "$horas h $resto min"
+    }
+}
 
 /** O instante em que o turno começa. Um turno das 23:00 começa no próprio dia. */
 fun instanteDeInicio(epochDay: Long, inicioMin: Int): LocalDateTime =
@@ -166,25 +229,61 @@ fun minutosAteInicio(
 /**
  * Se ainda vale a pena avisar "daqui a 1 hora".
  *
- * O worker é pedido para exatamente 60 minutos antes, mas o Android pode atrasá-lo (Doze, bateria
- * poupada, telemóvel desligado). A janela é [1, 60] minutos: um aviso que chegue com o turno já a
- * começar (ou já a meio) não avisa nada e só confunde, e por isso não sai.
+ * O alarme é pedido para exatamente 60 minutos antes, mas o Android pode atrasá-lo (Doze, bateria
+ * poupada, telemóvel bloqueado). A janela é [-5, 75] minutos: os 15 minutos a mais são a margem
+ * para esse atraso, e os 5 atrás são o alarme que chega com o turno já a começar por segundos. Um
+ * aviso que chegue muito depois disso não avisa nada e só confunde, e por isso não sai.
  *
- * Turnos a começar a menos de 1 hora da meia-noite — um turno das 00:30, por exemplo — ficam sem
- * este aviso: a hora de disparo seria 23:30 do dia anterior, e o planeador só corre às 00:05.
+ * Ao contrário do que acontecia com o planeador das 00:05, um turno às 00:30 tem aviso: o alarme
+ * das 23:30 do dia anterior é marcado como qualquer outro.
  */
-fun deveAnunciarHoraAntes(minutosAteInicio: Long): Boolean = minutosAteInicio in 1..60
+fun deveAnunciarHoraAntes(minutosAteInicio: Long): Boolean = minutosAteInicio in -5..75
 
 /**
- * Milissegundos até à próxima ocorrência de [hora]:[minuto] — hoje, se ainda não passou; amanhã, se
- * já passou. É o atraso inicial dos pedidos periódicos (20:00 e 00:05).
+ * Os avisos dos próximos [dias] dias que ainda estão no futuro, por ordem de disparo.
+ *
+ * - **véspera**: às [HORA_VESPERA] do dia anterior ao turno;
+ * - **1 hora antes**: à hora de entrada menos [MINUTOS_ANTES_DO_TURNO]. Um turno às 00:30 fica com
+ *   o aviso às 23:30 do dia anterior — é para isto que serve marcar cada aviso pelo instante, em
+ *   vez de ter um planeador a correr à meia-noite.
+ *
+ * [turnos] são os dias que têm turno a anunciar (o que o [pt.haconnect.predit.data.repository.TurnoDoDiaRepository]
+ * devolve); um dia que não esteja no mapa é uma folga e não gera nada. Os avisos de hoje que já
+ * passaram ficam de fora: marcar um alarme no passado disparava-o de imediato.
  */
-fun atrasoAteHora(
-    hora: Int,
-    minuto: Int,
-    agora: LocalDateTime = LocalDateTime.now()
-): Long {
-    var alvo = agora.toLocalDate().atTime(hora, minuto)
-    if (!alvo.isAfter(agora)) alvo = alvo.plusDays(1)
-    return Duration.between(agora, alvo).toMillis()
+fun avisosAMarcar(
+    agora: LocalDateTime,
+    turnos: Map<Long, TurnoDoDia>,
+    dias: Int = DIAS_DE_AVISOS
+): List<AvisoAgendado> {
+    val hoje = agora.toLocalDate().toEpochDay()
+    val avisos = mutableListOf<AvisoAgendado>()
+
+    for (dia in hoje..(hoje + dias)) {
+        val turno = turnos[dia] ?: continue
+
+        val vespera = LocalDate.ofEpochDay(dia - 1).atTime(HORA_VESPERA, 0)
+        if (vespera.isAfter(agora)) {
+            avisos += AvisoAgendado(dia, TipoAviso.VESPERA, vespera)
+        }
+
+        val horaAntes = instanteDeInicio(dia, turno.inicioMin).minusMinutes(MINUTOS_ANTES_DO_TURNO)
+        if (horaAntes.isAfter(agora)) {
+            avisos += AvisoAgendado(dia, TipoAviso.HORA_ANTES, horaAntes)
+        }
+    }
+
+    return avisos.sortedBy { it.instante }
 }
+
+/**
+ * O código do alarme de um dia e de um tipo, estável entre arranques.
+ *
+ * O [android.app.PendingIntent] identifica-se por um `requestCode` inteiro, e dois pedidos com o
+ * mesmo código e o mesmo `Intent` são o mesmo pedido — o segundo substitui o primeiro. Daí a
+ * conta: `(dia % 100_000) * 3 + tipo`, que dá um código diferente a cada dia dos próximos ~273
+ * anos e a cada tipo desse dia. Cancelar é pedir o mesmo código outra vez, por isso a conta não
+ * pode depender do instante nem da ordem em que os avisos foram marcados.
+ */
+fun requestCode(epochDay: Long, tipo: TipoAviso): Int =
+    (epochDay % 100_000L).toInt() * 3 + tipo.ordinal

@@ -33,6 +33,7 @@ import pt.haconnect.predit.domain.calc.projetarDia
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.DiaReal
 import pt.haconnect.predit.domain.model.TipoTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 import pt.haconnect.predit.ui.turnos.calcularCorTexto
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -179,6 +180,9 @@ fun EditorDiaRealScreen(
                                             previstoPausaMin = registoExistente?.previstoPausaMin
                                         )
                                     )
+                                    // O dia mudou de horas ou de tipo: o aviso que estava marcado
+                                    // para ele (ou a falta dele) deixou de ser verdade.
+                                    AgendadorAvisos.reagendarEmSegundoPlano(context)
                                     onVoltar()
                                 }
                             }
@@ -359,6 +363,8 @@ fun EditorDiaRealScreen(
                             mostrarDialogoApagar = false
                             scope.launch {
                                 registoExistente?.let { diaRealRepository.apagar(it.id) }
+                                // O dia ficou vazio: o aviso marcado para ele tem de sair.
+                                AgendadorAvisos.reagendarEmSegundoPlano(context)
                                 onVoltar()
                             }
                         }) { Text("Apagar", color = MaterialTheme.colorScheme.error) }
