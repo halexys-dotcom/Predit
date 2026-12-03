@@ -1,7 +1,7 @@
 {
-  "versionCode": 34,
-  "versionName": "2.5.0",
+  "versionCode": 35,
+  "versionName": "2.5.1",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.5.0/app-github-release.apk",
-  "changelog": "Avisos de turno por AlarmManager que chegam com a app fechada, permissões das notificações geridas pelas definições do Android, aviso do ajuste de bateria em Honor e Huawei e recusa de pausas maiores do que o tempo de trabalho."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.5.1/app-github-release.apk",
+  "changelog": "Leitura corrigida dos turnos do portal no ficheiro .mht: o horário repetido entre parênteses deixou de ser confundido com um código de ausência. O cartão de ajuda da importação explica agora os passos para gerar o PDF na Planete Pocket em Schedule print, com a página guardada no Chrome como alternativa."
 }
