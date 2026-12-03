@@ -45,6 +45,22 @@ class LeitorPortalIctsTest {
     private fun diaDe(data: String): DiaPortal =
         diasDe("portal-anon-binary.mht").dias.single { it.data == LocalDate.parse(data) }
 
+    /**
+     * Um portal de um dia só, com [turno] na célula do turno.
+     *
+     * É a tabela mínima que [lerPortalIcts] aceita: a linha das datas (`td.jour`) e, logo abaixo, a
+     * dos turnos (`td.heure`) com o mesmo número de células. Serve para os formatos de célula que a
+     * fixture real não tem, sem inventar um `.mht` inteiro.
+     */
+    private fun diaDoHtml(turno: String, postos: List<String> = emptyList()): DiaPortal {
+        val spans = postos.joinToString(separator = "") { "<span>$it</span>" }
+        val html = "<html><body><table>" +
+            "<tr><td class=\"jour date_bleu\">02/11/2026 (08:00)</td></tr>" +
+            "<tr><td class=\"heure\">$turno$spans</td></tr>" +
+            "</table></body></html>"
+        return lerPortalIcts(html).dias.single()
+    }
+
     @Test
     fun `T1 - o mht com o html em binary le os 77 dias do esperado`() {
         val esperado = esperado()
@@ -128,6 +144,41 @@ class LeitorPortalIctsTest {
         assertEquals(TipoDiaPortal.NAO_PUBLICADO, dia.tipo)
         assertNull(dia.inicioMin)
         assertTrue(dia.postos.isEmpty())
+    }
+
+    @Test
+    fun `T11 - o turno repetido em parenteses continua a ser um turno`() {
+        // A célula real que falhou no telemóvel: o horário, a duração e o horário outra vez. Lida
+        // como código, a revisão perguntava o que era o dia e a importação ficava à espera da
+        // resposta para um turno que estava à vista.
+        val dia = diaDoHtml("13:00-21:00 (08:00) (13:00-21:00)", postos = listOf("CC ES"))
+
+        assertEquals(TipoDiaPortal.TURNO, dia.tipo)
+        assertNull("um turno não tem código para responder", dia.codigo)
+        assertEquals(13 * 60, dia.inicioMin)
+        assertEquals(21 * 60, dia.fimMin)
+        assertEquals(8 * 60, dia.duracaoMin)
+        assertEquals(listOf("CC ES"), dia.postos)
+        assertNull(dia.aviso)
+    }
+
+    @Test
+    fun `T12 - um turno sem a duracao entre parenteses tambem e um turno`() {
+        val dia = diaDoHtml("13:00-21:00")
+
+        assertEquals(TipoDiaPortal.TURNO, dia.tipo)
+        // Sem o `(08:00)` a duração é o tempo entre a entrada e a saída, e o dia não leva aviso.
+        assertEquals(8 * 60, dia.duracaoMin)
+        assertNull(dia.aviso)
+    }
+
+    @Test
+    fun `T13 - o posto escrito em texto solto na celula tambem e lido`() {
+        // Sem `<span>` à volta, o posto é o que sobra do texto depois do horário e dos parênteses.
+        val dia = diaDoHtml("13:00-21:00 (08:00) (13:00-21:00) CC ES")
+
+        assertEquals(TipoDiaPortal.TURNO, dia.tipo)
+        assertEquals(listOf("CC ES"), dia.postos)
     }
 
     @Test

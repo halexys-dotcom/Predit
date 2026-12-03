@@ -97,9 +97,31 @@ data class LeituraPortal(
 /** `02/11/2026 (00:00)`: a célula de datas, com as horas que o portal conta nesse dia. */
 private val DATA_NO_PORTAL = Regex("""^(\d{2})/(\d{2})/(\d{4})\s*\(\s*(\d{2}):(\d{2})\s*\)$""")
 
-/** `13:00-21:00 (08:00)`: o turno, com a duração que o portal conta dele. */
-private val TURNO_NO_PORTAL =
-    Regex("""^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*\(\s*(\d{2}):(\d{2})\s*\)$""")
+/**
+ * O horário de um turno, em qualquer ponto do texto da célula: `13:00-21:00`.
+ *
+ * Não está preso às pontas da célula de propósito. A página do portal tanto escreve
+ * `13:00-21:00 (08:00)` como repete o horário depois da duração,
+ * `13:00-21:00 (08:00) (13:00-21:00)`: a versão presa às pontas lia a segunda forma como um código
+ * de ausência, o ecrã de importação perguntava o que era o dia e a importação ficava à espera de
+ * uma resposta para um turno que estava lá.
+ *
+ * Procura-se no texto já sem parênteses: o que o portal põe entre eles é a duração (e a repetição
+ * do turno), não o horário.
+ */
+private val HORARIO_DO_TURNO = Regex("""(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})""")
+
+/**
+ * `(08:00)`: a duração que o portal conta do turno, entre parênteses.
+ *
+ * É a duração oficial — a que a empresa paga — e pode não ser igual ao tempo entre a entrada e a
+ * saída. Quando as duas não batem, o dia leva o aviso "a duração não bate com o horário" em vez de
+ * uma das duas ser escolhida em silêncio.
+ */
+private val DURACAO_ENTRE_PARENTESES = Regex("""\(\s*(\d{1,2}):(\d{2})\s*\)""")
+
+/** Tudo o que está entre parênteses (`(08:00)`, `(13:00-21:00)`), para o horário ser procurado no resto. */
+private val TEXTO_ENTRE_PARENTESES = Regex("""\([^)]*\)""")
 
 /** A cor com que o portal pinta a célula: `style="background-color:#960000;"`. */
 private val COR_DA_CELULA = Regex("""(?i)background-color:\s*(#[0-9a-f]{6})""")
@@ -188,30 +210,36 @@ private fun diaDe(data: DataDoPortal, celula: Element): DiaPortal {
         estado = estadoDaCelula(celula),
         cor = COR_DA_CELULA.find(celula.attr("style"))?.groupValues?.get(1)
     )
-    val turno = TURNO_NO_PORTAL.find(texto)
+    // O horário procura-se fora dos parênteses: é lá que o portal põe a duração e, em algumas
+    // células, o turno outra vez (`13:00-21:00 (08:00) (13:00-21:00)`).
+    val horario = HORARIO_DO_TURNO.find(texto.replace(TEXTO_ENTRE_PARENTESES, " "))
+    // A duração que o portal conta do turno, quando a escreve: o `(08:00)`.
+    val duracaoDoPortal = DURACAO_ENTRE_PARENTESES.find(texto)?.let { encontrado ->
+        encontrado.groupValues[1].toInt() * 60 + encontrado.groupValues[2].toInt()
+    }
 
     return when {
         // A classe manda, e o texto é a confirmação: um `OFF` sem `jouroff` também é folga.
         celula.hasClass("jouroff") || texto.equals("OFF", ignoreCase = true) ->
             base.copy(tipo = TipoDiaPortal.FOLGA)
 
-        turno != null -> {
-            val (hInicio, mInicio, hFim, mFim, hDuracao, mDuracao) = turno.destructured
+        // Basta o horário para o dia ser um turno: o resto do texto da célula (a duração entre
+        // parênteses, o turno repetido) não muda o que o dia é.
+        horario != null -> {
+            val (hInicio, mInicio, hFim, mFim) = horario.destructured
             val inicio = hInicio.toInt() * 60 + mInicio.toInt()
             val fim = hFim.toInt() * 60 + mFim.toInt()
-            val duracao = hDuracao.toInt() * 60 + mDuracao.toInt()
+            // O turno que passa a meia-noite conta a partir das 24:00 e não dá a volta ao dia.
+            val decorrido = Math.floorMod(fim - inicio, MINUTOS_POR_DIA)
+            // Sem o `(08:00)` na célula, a duração é o tempo entre a entrada e a saída.
+            val duracao = duracaoDoPortal ?: decorrido
             base.copy(
                 tipo = TipoDiaPortal.TURNO,
                 inicioMin = inicio,
                 fimMin = fim,
                 duracaoMin = duracao,
                 postos = postosDaCelula(celula),
-                // O turno que passa a meia-noite conta a partir das 24:00 e não dá a volta ao dia.
-                aviso = if (Math.floorMod(fim - inicio, MINUTOS_POR_DIA) != duracao) {
-                    "a duração não bate com o horário"
-                } else {
-                    null
-                }
+                aviso = if (decorrido != duracao) "a duração não bate com o horário" else null
             )
         }
 
@@ -228,7 +256,7 @@ private fun diaDe(data: DataDoPortal, celula: Element): DiaPortal {
  * O texto da célula, sem os postos.
  *
  * Os postos vivem em `<span>` dentro do turno (`13:00-21:00 (08:00)` e depois `CC ES`): se ficassem
- * no texto, o turno não casava com [TURNO_NO_PORTAL]. Os espaços são colados porque o HTML guardado
+ * no texto, o turno não casava com [HORARIO_DO_TURNO]. Os espaços são colados porque o HTML guardado
  * pelo Chrome parte o texto em duas linhas (`13:00-21:00 (` + `08:00)`).
  */
 private fun textoDaCelula(celula: Element): String {
@@ -245,12 +273,23 @@ private fun textoDaCelula(celula: Element): String {
  *
  * O posto passa por [normalizarPosto] como o do PDF: a página do portal já o traz limpo (`CC ES`) e
  * a normalização deixa-o igual, mas a regra do posto é uma só para todos os importadores.
+ *
+ * Quando a célula não tem `<span>` nenhum, vale o texto que sobra depois de tirados os parênteses e
+ * o horário (`13:00-21:00 (08:00) CC ES` → `CC ES`): sem isso o dia ficava como turno e sem posto,
+ * e a revisão não tinha o que mostrar.
  */
-private fun postosDaCelula(celula: Element): List<String> =
-    celula.select("span")
+private fun postosDaCelula(celula: Element): List<String> {
+    val dosSpans = celula.select("span")
         .map { normalizarPosto(it.text()) }
         .filter { it.isNotEmpty() }
-        .distinct()
+    if (dosSpans.isNotEmpty()) return dosSpans.distinct()
+
+    val sobra = HORARIO_DO_TURNO.replace(
+        textoDaCelula(celula).replace(TEXTO_ENTRE_PARENTESES, " "),
+        " "
+    ).replace(Regex("\\s+"), " ").trim()
+    return listOf(normalizarPosto(sobra)).filter { it.isNotEmpty() }
+}
 
 /** O estado do dia pela classe que o portal lhe põe. */
 private fun estadoDaCelula(celula: Element): EstadoDia = when {
