@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!--
+        Avisos de turno (vespera as 20:00 e 1 hora antes). A partir do Android 13 a permissao e
+        pedida em runtime, no ecra Mais -> Notificacoes de Turno; nas versoes anteriores basta a
+        declaracao. O WorkManager ja declara RECEIVE_BOOT_COMPLETED no seu proprio manifest.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".PreditApplication"
         android:allowBackup="true"

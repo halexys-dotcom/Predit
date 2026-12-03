@@ -123,6 +123,8 @@ dependencies {
     implementation(libs.jsoup)
     // Os codigos do portal que o utilizador ja associou (codigo -> tipo) ficam em DataStore.
     implementation(libs.androidx.datastore.preferences)
+    // Avisos de turno: vespera as 20:00 e 1 hora antes (ver ui/notificacoes).
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     // org.json a serio nos testes JVM: o android.jar de teste so tem stubs ("Method not

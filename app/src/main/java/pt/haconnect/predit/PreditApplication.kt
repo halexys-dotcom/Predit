@@ -20,10 +20,12 @@ import pt.haconnect.predit.data.local.TipoTurnoEntity
 import pt.haconnect.predit.data.local.TABELAS_IRS_2026
 import pt.haconnect.predit.data.local.para2025
 import pt.haconnect.predit.data.local.para2026
+import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.CicloJornadaRepository
 import pt.haconnect.predit.data.repository.PlanejamentoMesRepository
 import pt.haconnect.predit.data.repository.ReciboRepository
 import pt.haconnect.predit.domain.model.CategoriaTurno
+import pt.haconnect.predit.ui.notificacoes.AgendadorNotificacoes
 import java.time.LocalDate
 
 class PreditApplication : Application() {
@@ -114,10 +116,23 @@ class PreditApplication : Application() {
             }
         }).build()
 
-        // Auto-backup, em segundo plano: não segura o arranque da UI. A cópia pode apanhar uma
-        // escrita em curso (os seeds correm no onCreate/onOpen), por isso tenta três vezes e
-        // desiste em silêncio, com registo — um backup falhado não pode impedir a app de abrir.
+        // Tarefas de segundo plano do arranque: os avisos de turno (se ligados) e o auto-backup.
+        // Nenhuma segura a UI, e nenhuma pode impedir a app de abrir.
         CoroutineScope(Dispatchers.IO).launch {
+            // Avisos de turno: se o utilizador os ligou, volta a marcá-los. O WorkManager persiste
+            // os pedidos, mas isto recupera quem tenha limpo os dados dele ou instalado a app por
+            // cima de uma versão anterior; é idempotente (enqueueUnique*).
+            try {
+                if (NotificacoesStore(this@PreditApplication).ligadas()) {
+                    AgendadorNotificacoes.agendar(this@PreditApplication)
+                }
+            } catch (e: Exception) {
+                // Um DataStore ilegível não pode levar consigo o auto-backup abaixo.
+                Log.w("Predit", "Não foi possível reagendar os avisos de turno", e)
+            }
+
+            // Auto-backup: a cópia pode apanhar uma escrita em curso (os seeds correm no
+            // onCreate/onOpen), por isso tenta três vezes e desiste em silêncio, com registo.
             for (tentativa in 1..3) {
                 try {
                     backupManager.criar(ehAutomatico = true)

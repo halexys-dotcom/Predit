@@ -13,6 +13,7 @@ ksp = "2.0.21-1.0.28"
 navigationCompose = "2.8.5"
 jsoup = "1.24.1"
 datastore = "1.1.7"
+work = "2.10.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -43,6 +44,10 @@ jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 # Correspondencia codigo do portal -> tipo (FFERIAS -> Ferias). Fica em DataStore e nao na base de
 # dados: e uma preferencia da importacao, nao uma tabela do dominio (o esquema Room nao muda).
 androidx-datastore-preferences = { group = "androidx.datastore", name = "datastore-preferences", version.ref = "datastore" }
+
+# Avisos de turno (vespera as 20:00 e 1 hora antes). O WorkManager persiste os pedidos e volta a
+# acorda-los depois de um reinicio do telemovel, o que um Handler/AlarmManager caseiro nao faz.
+androidx-work-runtime-ktx = { group = "androidx.work", name = "work-runtime-ktx", version.ref = "work" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

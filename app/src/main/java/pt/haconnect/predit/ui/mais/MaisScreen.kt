@@ -1,5 +1,8 @@
 package pt.haconnect.predit.ui.mais
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +15,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -29,8 +33,12 @@ import androidx.compose.ui.unit.dp
 import pt.haconnect.predit.BuildConfig
 import pt.haconnect.predit.PreditApplication
 import pt.haconnect.predit.R
+import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.ContratoRepository
+import pt.haconnect.predit.ui.notificacoes.AgendadorNotificacoes
+import pt.haconnect.predit.ui.notificacoes.NotificationHelper
 import pt.haconnect.predit.ui.turnos.BadgeStatus
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,6 +60,47 @@ fun MaisScreen(
     val contrato by contratoRepository.observar().collectAsState(initial = null)
 
     val dataNula = contrato?.dataAdmissao == null
+
+    // Avisos de turno: a preferência (ligada/desligada) vive no DataStore e o agendamento no
+    // WorkManager. Este ecrã só a liga, desliga e pede a permissão do Android 13+.
+    val notificacoesStore = remember(context) { NotificacoesStore(context) }
+    val avisosLigados by notificacoesStore.observar().collectAsState(initial = false)
+    val scope = rememberCoroutineScope()
+
+    // A permissão recusada não pode ficar em silêncio: o interruptor volta a desligar-se sozinho e o
+    // utilizador tem de perceber que foi o Android, não a app, a travar os avisos.
+    var permissaoRecusada by remember { mutableStateOf(false) }
+    var resultadoDoTeste by remember { mutableStateOf<String?>(null) }
+
+    val pedidoDePermissao = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedida ->
+        if (concedida) {
+            permissaoRecusada = false
+            AgendadorNotificacoes.agendar(context)
+            scope.launch { notificacoesStore.definir(true) }
+        } else {
+            permissaoRecusada = true
+            scope.launch { notificacoesStore.definir(false) }
+        }
+    }
+
+    val ligarAvisos: () -> Unit = {
+        if (NotificationHelper.podeNotificar(context)) {
+            permissaoRecusada = false
+            AgendadorNotificacoes.agendar(context)
+            scope.launch { notificacoesStore.definir(true) }
+        } else {
+            // Só o Android 13+ tem permissão de notificações a pedir em runtime.
+            pedidoDePermissao.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val desligarAvisos: () -> Unit = {
+        AgendadorNotificacoes.cancelar(context)
+        resultadoDoTeste = null
+        scope.launch { notificacoesStore.definir(false) }
+    }
 
     // 12e A.3 - sem TopAppBar "Mais": o icone da app abre o ecra, sem barra de titulo.
     Scaffold(
@@ -323,6 +372,100 @@ fun MaisScreen(
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+
+            ElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("entrada-notificacoes")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Notifications,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Notificações de Turno",
+                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (avisosLigados) {
+                                        "Aviso às 20:00 na véspera e 1 hora antes do turno"
+                                    } else {
+                                        "Desligadas: sem avisos de turno"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = avisosLigados,
+                            onCheckedChange = { ligado ->
+                                if (ligado) ligarAvisos() else desligarAvisos()
+                            },
+                            modifier = Modifier.testTag("switch-notificacoes")
+                        )
+                    }
+
+                    if (permissaoRecusada) {
+                        Text(
+                            text = "Sem a permissão de notificações o Android não mostra os avisos. " +
+                                "Podes dá-la nas Definições da app.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    if (avisosLigados) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    scope.launch {
+                                        val mostrou = AgendadorNotificacoes.mostrarAvisoDeTeste(context)
+                                        resultadoDoTeste = if (mostrou) {
+                                            "Aviso enviado."
+                                        } else {
+                                            "Não há turno para anunciar."
+                                        }
+                                    }
+                                }
+                            ) {
+                                Text("Testar aviso")
+                            }
+
+                            resultadoDoTeste?.let { resultado ->
+                                Text(
+                                    text = resultado,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
