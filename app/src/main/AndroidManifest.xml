@@ -4,8 +4,9 @@
     <!--
         Avisos de turno (vespera as 20:00 e 1 hora antes).
 
-        POST_NOTIFICATIONS: a partir do Android 13 a permissao e pedida em runtime, no ecra Mais ->
-        Notificacoes de Turno; nas versoes anteriores basta a declaracao.
+        POST_NOTIFICATIONS: a partir do Android 13 a permissao e pedida em runtime, uma so vez, no
+        primeiro arranque (ecra Escala); nas versoes anteriores basta a declaracao. Depois disso,
+        quem liga e desliga os avisos sao as Definicoes do Android: a app nao tem interruptor.
 
         RECEIVE_BOOT_COMPLETED: os alarmes do AlarmManager perdem-se no reinicio; sem esta permissao
         o ReagendarAvisosReceiver nao recebia o BOOT_COMPLETED e os avisos morriam no primeiro
@@ -62,8 +63,10 @@
 
         <!--
             Repoe os alarmes que o sistema perde: reinicio, atualizacao da app, mudanca de hora ou de
-            fuso, e a permissao dos alarmes exatos a mudar. exported="true" porque as acoes vem do
-            sistema; o filtro limita o que lhe podem pedir.
+            fuso, e a permissao dos alarmes exatos a mudar. Ouve tambem as notificacoes da app: se o
+            utilizador desligar (ou voltar a ligar) as notificacoes ou o canal "Avisos de turno" nas
+            Definicoes, os alarmes sao cancelados (ou voltam a ser marcados) sem a app abrir.
+            exported="true" porque as acoes vem do sistema; o filtro limita o que lhe podem pedir.
         -->
         <receiver
             android:name=".ui.notificacoes.ReagendarAvisosReceiver"
@@ -74,6 +77,8 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <action android:name="android.app.action.APP_BLOCK_STATE_CHANGED" />
+                <action android:name="android.app.action.NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED" />
             </intent-filter>
         </receiver>
     </application>

@@ -1,6 +1,8 @@
 package pt.haconnect.predit.domain.calc
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DuracaoTest {
@@ -50,5 +52,29 @@ class DuracaoTest {
     // turno, mas o total e o recibo viam).
     @Test fun `pausa maior do que a presenca nao da duracao negativa`() {
         assertEquals(0, duracaoMinutos(0, 0, 30))
+    }
+
+    // O editor do dia recusa a pausa maior do que o tempo de trabalho: 60 min de pausa num dia de
+    // 08:00 às 08:30 não é um dia de trabalho, é um engano de escrita, e o dia não se grava.
+    @Test fun `pausa de 60 num dia de 08h00 as 08h30 e recusada`() {
+        assertTrue(pausaMaiorDoQueOTrabalho(8 * 60, 8 * 60 + 30, 60))
+    }
+
+    @Test fun `pausa de 30 num dia de 08h00 as 16h00 e aceite`() {
+        assertFalse(pausaMaiorDoQueOTrabalho(8 * 60, 16 * 60, 30))
+    }
+
+    // Pausa igual à presença passa: o dia vale zero horas, como um dia de 00:00-00:00. Só o que é
+    // maior do que o tempo de trabalho é recusado.
+    @Test fun `pausa igual a presenca e aceite e vale zero`() {
+        assertFalse(pausaMaiorDoQueOTrabalho(8 * 60, 8 * 60 + 30, 30))
+        assertEquals(0, duracaoMinutos(8 * 60, 8 * 60 + 30, 30))
+    }
+
+    // A presença dá a volta ao dia: num turno da noite a pausa compara-se com as horas todas.
+    @Test fun `pausa de 15h num turno de 16h00 as 07h00 e recusada`() {
+        assertEquals(900, presencaMinutos(16 * 60, 7 * 60))
+        assertTrue(pausaMaiorDoQueOTrabalho(16 * 60, 7 * 60, 901))
+        assertFalse(pausaMaiorDoQueOTrabalho(16 * 60, 7 * 60, 900))
     }
 }

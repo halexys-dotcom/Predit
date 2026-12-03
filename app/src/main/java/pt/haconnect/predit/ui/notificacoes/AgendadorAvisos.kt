@@ -14,7 +14,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import pt.haconnect.predit.PreditApplication
-import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.TurnoDoDiaRepository
 import pt.haconnect.predit.domain.calc.DIAS_DE_AVISOS
 import pt.haconnect.predit.domain.calc.TipoAviso
@@ -38,11 +37,16 @@ import java.time.ZoneId
  * 00:30 tem o aviso às 23:30 do dia anterior.
  *
  * A janela anda para a frente sozinha: o `AvisoTurnoReceiver` reagenda depois de cada aviso, e o
- * `ReagendarAvisosReceiver` volta a marcá-la quando o telemóvel reinicia, a app é atualizada ou a
- * hora do sistema muda. Quando a escala muda, quem reagenda é quem a gravou (importação, editor de
- * dia, ausências, rotação, contrato e a ligação dos avisos). Um restauro de backup não reagenda
- * nada: cancela os avisos (os dados que eles anunciavam vão ser substituídos) e o arranque seguinte
- * volta a marcá-los com a escala restaurada.
+ * `ReagendarAvisosReceiver` volta a marcá-la quando o telemóvel reinicia, a app é atualizada, a hora
+ * do sistema muda ou o utilizador mexe nas notificações da app nas Definições do Android. Quando a
+ * escala muda, quem reagenda é quem a gravou (importação, editor de dia, ausências, rotação e
+ * contrato). Um restauro de backup não reagenda nada: cancela os avisos (os dados que eles
+ * anunciavam vão ser substituídos) e o arranque seguinte volta a marcá-los com a escala restaurada.
+ *
+ * **Não há interruptor na app.** Quem decide se há avisos é o Android
+ * (`NotificationHelper.avisosAtivos`): permissão de notificações e canal dos avisos desbloqueado.
+ * Desligados, [reagendar] cancela tudo; ligados nas Definições, o `ReagendarAvisosReceiver` volta a
+ * marcar os alarmes sem a app abrir.
  */
 object AgendadorAvisos {
 
@@ -69,17 +73,21 @@ object AgendadorAvisos {
      * É idempotente: cancela o que marcou antes (os três tipos, de ontem a nove dias) e volta a
      * marcar. Chamar isto duas vezes seguidas deixa o mesmo conjunto de alarmes.
      *
-     * Avisos desligados não marcam nada: cancelam tudo, notificações visíveis incluídas.
+     * Avisos desligados nas Definições do Android não marcam nada: cancelam tudo, notificações
+     * visíveis incluídas. Desligar e voltar a ligar nas Definições chega aqui sozinho, pelo
+     * `ReagendarAvisosReceiver`.
      */
     suspend fun reagendar(context: Context) {
         val app = context.applicationContext as? PreditApplication ?: return
 
-        if (!NotificacoesStore(app).ligadas()) {
+        // O canal primeiro: criá-lo é o que dá nome e descrição ao que o utilizador vê nas
+        // Definições, e um canal que ainda não existe nunca está bloqueado.
+        NotificationHelper.garantirCanal(app)
+
+        if (!NotificationHelper.avisosAtivos(app)) {
             cancelarTodos(app)
             return
         }
-
-        NotificationHelper.garantirCanal(app)
 
         val alarmManager = alarmes(app)
         val exato = podeMarcarExatos(app)
@@ -133,11 +141,11 @@ object AgendadorAvisos {
 
     /**
      * Marca o aviso de teste para daqui a um minuto, com o turno de amanhã (ou o de hoje, quando
-     * amanhã não há).
+     * amanhã não há). É o botão no fundo do ecrã Acerca, que só existe nas builds de debug.
      *
-     * É o teste que interessa ao utilizador: bloquear o telemóvel e ver se o aviso chega. O alarme
-     * é exato (ou o mais próximo disso que o sistema permitir) e acorda o aparelho do Doze, tal e
-     * qual como os avisos a sério.
+     * É o teste que interessa: bloquear o telemóvel e ver se o aviso chega. O alarme é exato (ou o
+     * mais próximo disso que o sistema permitir) e acorda o aparelho do Doze, tal e qual como os
+     * avisos a sério.
      *
      * Devolve `false` quando não há turno nenhum para anunciar.
      */
@@ -154,26 +162,6 @@ object AgendadorAvisos {
             tipo = TipoAviso.TESTE,
             millis = System.currentTimeMillis() + MINUTOS_DO_TESTE * 60_000L,
             exato = podeMarcarExatos(app)
-        )
-        return true
-    }
-
-    /**
-     * Mostra já, sem esperar por nenhuma hora, o aviso do próximo turno que houver — amanhã ou, se
-     * amanhã não houver turno, hoje. É o botão "Testar aviso" do ecrã Mais.
-     *
-     * Devolve `false` quando não há turno nenhum para anunciar, para a UI o poder dizer em vez de
-     * ficar à espera de uma notificação que nunca sai.
-     */
-    suspend fun mostrarAvisoDeTeste(context: Context): Boolean {
-        val app = context.applicationContext as? PreditApplication ?: return false
-        val turno = proximoTurno(app) ?: return false
-
-        NotificationHelper.mostrarNotificacaoTurno(
-            context = app,
-            id = NotificationHelper.ID_TESTE,
-            turno = turno,
-            tipo = TipoAviso.TESTE
         )
         return true
     }

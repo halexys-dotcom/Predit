@@ -1,6 +1,7 @@
 package pt.haconnect.predit.ui.notificacoes
 
 import android.app.AlarmManager
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -10,13 +11,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 /**
- * Repõe os alarmes quando o sistema os perde.
+ * Repõe os alarmes quando o sistema os perde — ou quando o utilizador muda as notificações.
  *
  * O [AlarmManager] guarda os alarmes na memória do sistema: um reinício do telemóvel deita-os fora,
  * uma atualização da app também (o pacote é substituído e os `PendingIntent` deixam de valer), e
  * uma mudança de hora faz com que os instantes que estavam marcados deixem de corresponder às 20:00
  * e à hora de entrada. Um alarme de um só disparo não se repete sozinho — sem este receiver, os
  * avisos morriam no primeiro reinício.
+ *
+ * Desde que quem liga e desliga os avisos são as Definições do Android, este receiver ouve também
+ * as mudanças de bloqueio: a app inteira ([NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED]) e o
+ * canal dos avisos ([NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED]). É o que
+ * faz desligar em Definições › Apps › Predit › Notificações cancelar os alarmes — e voltar a ligar
+ * marcá-los — sem a app abrir: o [AgendadorAvisos.reagendar] pergunta ao sistema se os avisos estão
+ * ativos e marca ou cancela em conformidade.
  *
  * Só reage a ações do sistema. Não tem permissão para ser chamado por outras apps: `exported="true"`
  * é obrigatório para as receber, e o filtro de ações é o que limita o que lhe podem pedir.
@@ -52,7 +60,11 @@ class ReagendarAvisosReceiver : BroadcastReceiver() {
             Intent.ACTION_TIME_CHANGED,
             Intent.ACTION_TIMEZONE_CHANGED,
             // O utilizador acabou de permitir (ou retirar) os alarmes exatos.
-            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED,
+            // O utilizador desligou (ou voltou a ligar) as notificações da app nas Definições.
+            NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED,
+            // ... ou só o canal dos avisos ("Avisos de turno").
+            NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED
         )
     }
 }

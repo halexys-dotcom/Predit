@@ -3,6 +3,7 @@ package pt.haconnect.predit.ui.mais
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -32,8 +33,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import pt.haconnect.predit.BuildConfig
 import pt.haconnect.predit.R
+import pt.haconnect.predit.domain.calc.avisoDeBateria
+import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
+import kotlinx.coroutines.launch
 
 /**
  * Guia de utilização publicado com o site do Predit (GitHub Pages), com os passos da app e os
@@ -212,6 +222,26 @@ fun AcercaScreen(onVoltar: () -> Unit) {
                 }
             }
 
+            // Avisos de turno: só nos telemóveis que congelam a app com o ecrã bloqueado (Honor e
+            // Huawei), o menu onde isso se autoriza. É para quem já respondeu ao pedido do primeiro
+            // arranque e não se lembra do caminho — nas outras marcas a secção não existe.
+            avisoDeBateria(Build.MANUFACTURER)?.let { paragrafo ->
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Avisos de turno",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        text = paragrafo,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+
             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
             Text(
@@ -258,6 +288,56 @@ fun AcercaScreen(onVoltar: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.outline
             )
+
+            // Ferramenta de teste dos avisos de turno: só existe nas builds de debug. Marca o aviso
+            // a sério para daqui a um minuto, pelo AlarmManager — o mesmo caminho dos avisos das
+            // 20:00 e de 1 hora antes —, para se poder bloquear o telemóvel e ver se ele chega.
+            // O ecrã Mais já não tem secção de avisos: quem os liga e desliga são as Definições do
+            // Android.
+            if (BuildConfig.DEBUG) {
+                val scope = rememberCoroutineScope()
+                var resultadoDoTeste by remember { mutableStateOf<String?>(null) }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Teste de avisos",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                val marcou = AgendadorAvisos.testarDaqui1Minuto(context)
+                                resultadoDoTeste = if (marcou) {
+                                    "Aviso marcado para daqui a 1 minuto."
+                                } else {
+                                    "Não há turno para anunciar."
+                                }
+                            }
+                        },
+                        modifier = Modifier.testTag("testar-daqui-1-minuto")
+                    ) {
+                        Text("Testar daqui a 1 minuto")
+                    }
+
+                    resultadoDoTeste?.let { resultado ->
+                        Text(
+                            text = resultado,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Text(
+                        text = "Bloqueia o telemóvel e espera 1 minuto.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
     }
 }

@@ -22,6 +22,10 @@ import pt.haconnect.predit.domain.calc.minutosAteInicio
  *
  * Cada disparo reagenda a janela de avisos. É assim que ela anda para a frente sem depender de
  * nenhum trabalho periódico: o alarme de hoje marca o do último dia da janela.
+ *
+ * Antes de mostrar, confirma que os avisos continuam ligados nas Definições do Android
+ * (`NotificationHelper.avisosAtivos`): quem os desliga por lá não pode receber um aviso que já
+ * estava na fila.
  */
 class AvisoTurnoReceiver : BroadcastReceiver() {
 
@@ -56,6 +60,12 @@ class AvisoTurnoReceiver : BroadcastReceiver() {
 
     private suspend fun mostrar(context: Context, epochDay: Long, tipo: TipoAviso) {
         val app = context as? PreditApplication ?: return
+
+        // Os avisos podem ter sido desligados nas Definições do Android depois de este alarme ter
+        // sido marcado: o ReagendarAvisosReceiver trata de os cancelar, mas um alarme já na fila
+        // ainda chega aqui. Um aviso que o utilizador desligou não se mostra.
+        if (!NotificationHelper.avisosAtivos(app)) return
+
         val turno = TurnoDoDiaRepository(app.database).obter(epochDay) ?: return
 
         val minutos = minutosAteInicio(turno.epochDay, turno.inicioMin)

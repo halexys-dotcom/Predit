@@ -5,6 +5,10 @@ package pt.haconnect.predit.ui.escala
 // "Hoj/e", "TRABALH/O", "Calendári/o", "B/M", "Em/vigo/r", "08:/0/0".
 // Exceção: notas e frases de texto livre podem quebrar entre palavras.
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -37,8 +41,13 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pt.haconnect.predit.PreditApplication
+import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.AusenciaRepository
 import pt.haconnect.predit.data.repository.ContratoRepository
 import pt.haconnect.predit.data.repository.DiaRealRepository
@@ -47,10 +56,13 @@ import pt.haconnect.predit.data.repository.RotacaoRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.TIPO_ESCALA_PDF_MENSAL
 import pt.haconnect.predit.domain.calc.abreviarPosto
+import pt.haconnect.predit.domain.calc.avisoDeBateria
+import pt.haconnect.predit.domain.calc.deveMostrarPedido
 import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.formatarHoraMin
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
+import pt.haconnect.predit.ui.notificacoes.NotificationHelper
 import pt.haconnect.predit.ui.turnos.CelulaTipoTurno
 import pt.haconnect.predit.ui.turnos.TextoSemQuebra
 import pt.haconnect.predit.ui.turnos.nomeFormatado
@@ -88,6 +100,55 @@ fun EscalaScreen(
     val diasDaSemana = remember { listOf("S", "T", "Q", "Q", "S", "S", "D") }
     var diaSelecionadoParaDetalhe by remember { mutableStateOf<DiaMesEscala?>(null) }
     var ausenciaParaRemoverId by remember { mutableStateOf<Long?>(null) }
+
+    // Pedido de autorização dos avisos de turno. Aparece uma só vez — no primeiro arranque e uma
+    // vez a quem atualiza — e só aqui, depois da configuração inicial (o contrato bloqueia a app
+    // antes de este ecrã existir). A partir daí quem liga e desliga os avisos são as Definições do
+    // Android; a app não volta a perguntar, nem depois de um "Agora não".
+    var pedidoDeAvisosVisivel by remember { mutableStateOf(false) }
+    var pedidoDeAlarmesExatosVisivel by remember { mutableStateOf(false) }
+    val escopoDoPedido = rememberCoroutineScope()
+
+    // O pedido fica decidido, decida o utilizador o que decidir: marca-se que já se perguntou e
+    // reagenda-se — se a permissão ficou dada os alarmes marcam-se, se não ficou o reagendar cancela
+    // tudo. Sem "Alarmes e lembretes" (Android 12+) os avisos chegam atrasados, e é isso que o
+    // segundo diálogo pede.
+    val concluirPedidoDeAvisos: (Boolean) -> Unit = { permitido ->
+        pedidoDeAvisosVisivel = false
+        escopoDoPedido.launch {
+            // NonCancellable: a promessa é não voltar a perguntar, mesmo que o utilizador saia
+            // deste ecrã antes de a escrita terminar.
+            withContext(NonCancellable) { NotificacoesStore(context).marcarPedidoInicialFeito() }
+        }
+        // O reagendamento corre no escopo do AgendadorAvisos, que não morre com o ecrã.
+        AgendadorAvisos.reagendarEmSegundoPlano(context)
+        pedidoDeAlarmesExatosVisivel = permitido && !AgendadorAvisos.podeMarcarExatos(context)
+    }
+
+    val permissaoDeNotificacoes = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { concedida -> concluirPedidoDeAvisos(concedida) }
+
+    val definicoesDeAlarmesExatos = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        // Voltámos das Definições: se permitiu, os alarmes passam a ser exatos.
+        AgendadorAvisos.reagendarEmSegundoPlano(context)
+    }
+
+    LaunchedEffect(Unit) {
+        val store = NotificacoesStore(context)
+        val pedidoFeito = store.pedidoInicialFeito()
+        val jaPermitido = NotificationManagerCompat.from(context).areNotificationsEnabled()
+
+        if (deveMostrarPedido(pedidoFeito, jaPermitido)) {
+            pedidoDeAvisosVisivel = true
+        } else if (!pedidoFeito) {
+            // Já permitidas: não há nada a pedir, só a marcar e a registar que já se perguntou.
+            withContext(NonCancellable) { store.marcarPedidoInicialFeito() }
+            AgendadorAvisos.reagendar(context)
+        }
+    }
 
     // 12c A.1 - sem TopAppBar "Escala": o separador inferior ja identifica o ecra.
     Scaffold(
@@ -683,6 +744,92 @@ fun EscalaScreen(
                 dismissButton = {
                     TextButton(onClick = { ausenciaParaRemoverId = null }) {
                         Text("Cancelar")
+                    }
+                }
+            )
+        }
+
+        // Pedido de autorização dos avisos de turno. É o único sítio onde a app pede notificações:
+        // o Mais deixou de ter interruptor próprio, e quem liga e desliga depois disto são as
+        // Definições do Android.
+        if (pedidoDeAvisosVisivel) {
+            AlertDialog(
+                // Só os botões fecham: um toque fora punha "Agora não" sem o utilizador saber, e
+                // este pedido aparece uma só vez.
+                onDismissRequest = {},
+                title = { Text("Avisos de turno") },
+                text = {
+                    // Honor e Huawei congelam a app com o ecrã bloqueado e o aviso fica na fila: a
+                    // esses, o diálogo diz logo o menu onde se autoriza a app a correr em segundo
+                    // plano. Nas outras marcas não aparece nada.
+                    val ajusteDeBateria = avisoDeBateria(Build.MANUFACTURER)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "O Predit pode avisar-te na véspera, às 20:00, e 1 hora antes de cada " +
+                                "turno, com o posto e o horário. Podes mudar isto quando quiseres nas " +
+                                "definições do telemóvel."
+                        )
+
+                        ajusteDeBateria?.let { paragrafo ->
+                            Text(paragrafo)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            // Android 13+: a permissão de notificações pede-se ao sistema. Abaixo
+                            // do 13 já estão permitidas (ou o interruptor está nas Definições), e
+                            // o pedido fica dado por respondido.
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !NotificationHelper.podeNotificar(context)
+                            ) {
+                                permissaoDeNotificacoes.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                concluirPedidoDeAvisos(
+                                    NotificationManagerCompat.from(context).areNotificationsEnabled()
+                                )
+                            }
+                        }
+                    ) {
+                        Text("Permitir")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { concluirPedidoDeAvisos(false) }) {
+                        Text("Agora não")
+                    }
+                }
+            )
+        }
+
+        // A permissão de notificações ficou dada, mas os alarmes exatos não. Só no Android 12+ há
+        // esta permissão, e só se dá nas Definições — daí "Abrir definições".
+        if (pedidoDeAlarmesExatosVisivel) {
+            AlertDialog(
+                onDismissRequest = { pedidoDeAlarmesExatosVisivel = false },
+                title = { Text("Alarmes e lembretes") },
+                text = {
+                    Text(
+                        "Para os avisos chegarem à hora certa, permite «Alarmes e lembretes» " +
+                            "para o Predit."
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            pedidoDeAlarmesExatosVisivel = false
+                            AgendadorAvisos.intentDeAlarmesExatos(context)
+                                ?.let { definicoesDeAlarmesExatos.launch(it) }
+                        }
+                    ) {
+                        Text("Abrir definições")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pedidoDeAlarmesExatosVisivel = false }) {
+                        Text("Agora não")
                     }
                 }
             )

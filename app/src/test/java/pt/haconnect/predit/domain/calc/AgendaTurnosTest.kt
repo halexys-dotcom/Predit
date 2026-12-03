@@ -453,4 +453,53 @@ class AgendaTurnosTest {
         assertEquals((DIAS_DE_AVISOS + 1) * TipoAviso.values().size, codigos.size)
         assertEquals(codigos.size, codigos.toSet().size)
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Quem manda nos avisos são as Definições do Android
+    // ------------------------------------------------------------------------------------------
+
+    @Test fun `com permissao e o canal desbloqueado os avisos estao ativos`() {
+        assertTrue(avisosAtivos(notificacoesPermitidas = true, canalBloqueado = false))
+    }
+
+    @Test fun `sem permissao de notificacoes nao ha avisos`() {
+        assertFalse(avisosAtivos(notificacoesPermitidas = false, canalBloqueado = false))
+        assertFalse(avisosAtivos(notificacoesPermitidas = false, canalBloqueado = true))
+    }
+
+    @Test fun `o canal bloqueado cala os avisos mesmo com permissao`() {
+        assertFalse(avisosAtivos(notificacoesPermitidas = true, canalBloqueado = true))
+    }
+
+    @Test fun `o pedido de avisos so aparece na primeira vez e sem permissao`() {
+        assertTrue(deveMostrarPedido(pedidoInicialFeito = false, jaPermitido = false))
+        assertFalse(deveMostrarPedido(pedidoInicialFeito = true, jaPermitido = false))
+        assertFalse(deveMostrarPedido(pedidoInicialFeito = false, jaPermitido = true))
+        assertFalse(deveMostrarPedido(pedidoInicialFeito = true, jaPermitido = true))
+    }
+
+    // Em Honor e Huawei o sistema congela a app com o ecrã bloqueado e o alarme fica na fila (foi o
+    // que se viu no telemóvel de teste). Só a esses a app mostra o menu onde isso se autoriza.
+    @Test fun `o aviso de bateria so aparece em Honor e Huawei`() {
+        assertTrue(precisaDeAvisoDeBateria("HONOR"))
+        assertTrue(precisaDeAvisoDeBateria("huawei"))
+        assertTrue(precisaDeAvisoDeBateria(" Huawei "))
+        assertFalse(precisaDeAvisoDeBateria("samsung"))
+        assertFalse(precisaDeAvisoDeBateria(""))
+        assertFalse(precisaDeAvisoDeBateria(null))
+    }
+
+    @Test fun `o paragrafo do aviso de bateria cita o menu das definicoes`() {
+        // O texto é o que o utilizador lê no diálogo e no Acerca: fica escrito aqui por extenso, e
+        // não montado a partir da constante, para uma mudança de caminho não passar despercebida.
+        val esperado = "Neste telemóvel, para os avisos chegarem com a app fechada: " +
+            "Definições › Bateria › toca no Predit › Definições de iniciação. Desliga " +
+            "«Gestão automática» e liga «Iniciação automática», «Iniciação secundária» e " +
+            "«Execução em segundo plano»."
+
+        assertEquals(esperado, avisoDeBateria("HONOR"))
+        assertEquals(esperado, avisoDeBateria("HUAWEI"))
+        // Nas outras marcas não há parágrafo nenhum: a secção do Acerca nem aparece.
+        assertNull(avisoDeBateria("samsung"))
+    }
 }

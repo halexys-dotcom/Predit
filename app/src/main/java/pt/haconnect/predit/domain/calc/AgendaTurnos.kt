@@ -21,7 +21,7 @@ import java.time.LocalDateTime
  */
 
 /**
- * Os dois avisos recorrentes e o aviso pedido à mão no ecrã Mais.
+ * Os dois avisos recorrentes e o aviso pedido à mão no ecrã Acerca (só em builds de debug).
  *
  * A ordem faz parte do contrato: [requestCode] soma o ordinal, por isso um tipo novo entra no
  * fim e nunca à frente dos que já existem.
@@ -287,3 +287,61 @@ fun avisosAMarcar(
  */
 fun requestCode(epochDay: Long, tipo: TipoAviso): Int =
     (epochDay % 100_000L).toInt() * 3 + tipo.ordinal
+
+/**
+ * Se os avisos de turno estão ativos, do ponto de vista do Android.
+ *
+ * A app não tem interruptor: quem manda são as Definições do telemóvel. Os avisos estão ativos
+ * quando o sistema deixa a app notificar ([notificacoesPermitidas] — o interruptor geral das
+ * notificações da app, que no Android 13+ é também a permissão `POST_NOTIFICATIONS`) e o canal dos
+ * avisos não está bloqueado ([canalBloqueado] — o interruptor "Avisos de turno" dentro das
+ * notificações da app). Basta um dos dois desligado para não haver avisos.
+ */
+fun avisosAtivos(notificacoesPermitidas: Boolean, canalBloqueado: Boolean): Boolean =
+    notificacoesPermitidas && !canalBloqueado
+
+/**
+ * Se há que mostrar o pedido de autorização dos avisos.
+ *
+ * Só na primeira vez ([pedidoInicialFeito] falso) e só se ainda não houver permissão
+ * ([jaPermitido] falso). A partir daí quem liga e desliga são as Definições do Android, e a app não
+ * volta a perguntar — nem depois de o utilizador recusar.
+ */
+fun deveMostrarPedido(pedidoInicialFeito: Boolean, jaPermitido: Boolean): Boolean =
+    !pedidoInicialFeito && !jaPermitido
+
+/**
+ * Onde se autoriza a app a correr com o ecrã bloqueado nos telemóveis Honor e Huawei.
+ *
+ * Honor (MagicOS) e Huawei (EMUI) partilham o mesmo menu. Sem esta autorização o sistema
+ * **congela** a app quando o ecrã bloqueia e o alarme fica na fila: o aviso das 20:00 toca horas
+ * depois, ou não toca. Foi o que se viu no telemóvel de teste (Honor): `F_Z ... FREEZE` e o alarme
+ * pendente no `dumpsys`.
+ */
+const val CAMINHO_BATERIA_HONOR_HUAWEI =
+    "Definições › Bateria › toca no Predit › Definições de iniciação. Desliga «Gestão automática» " +
+        "e liga «Iniciação automática», «Iniciação secundária» e «Execução em segundo plano»"
+
+/**
+ * Se este telemóvel precisa do ajuste de bateria para os avisos chegarem à hora certa.
+ *
+ * [manufacturer] é o `Build.MANUFACTURER` do sistema. A comparação não distingue maiúsculas: uns
+ * aparelhos reportam `HONOR`, outros `Huawei`.
+ */
+fun precisaDeAvisoDeBateria(manufacturer: String?): Boolean {
+    val marca = manufacturer?.trim()?.lowercase() ?: return false
+    return marca == "honor" || marca == "huawei"
+}
+
+/**
+ * O parágrafo que explica o ajuste de bateria, ou `null` quando este telemóvel não o precisa.
+ *
+ * Vive aqui, e não em cada ecrã, para o diálogo do primeiro arranque (Escala) e a secção "Avisos de
+ * turno" do Acerca dizerem exatamente a mesma coisa.
+ */
+fun avisoDeBateria(manufacturer: String?): String? =
+    if (precisaDeAvisoDeBateria(manufacturer)) {
+        "Neste telemóvel, para os avisos chegarem com a app fechada: $CAMINHO_BATERIA_HONOR_HUAWEI."
+    } else {
+        null
+    }

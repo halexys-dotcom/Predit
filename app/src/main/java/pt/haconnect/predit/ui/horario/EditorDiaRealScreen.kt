@@ -29,6 +29,7 @@ import pt.haconnect.predit.data.repository.RotacaoRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.formatarHoraMin
+import pt.haconnect.predit.domain.calc.pausaMaiorDoQueOTrabalho
 import pt.haconnect.predit.domain.calc.projetarDia
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.DiaReal
@@ -124,6 +125,12 @@ fun EditorDiaRealScreen(
 
     val horarioValido = inicioMin != null && fimMin != null
 
+    // Uma pausa maior do que a presença não é um dia de trabalho: o dia não se grava e o campo da
+    // pausa fica marcado. Sem esta validação, o dia entrava na base de dados e só o total do mês
+    // se ressentia (a duração ficava em zero, mas o dia parecia válido).
+    val pausaInvalida = inicioMin != null && fimMin != null &&
+        pausaMaiorDoQueOTrabalho(inicioMin, fimMin, pausaMin)
+
     BackHandler { onVoltar() }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -155,7 +162,7 @@ fun EditorDiaRealScreen(
                         }
                     }
                     Button(
-                        enabled = horarioValido,
+                        enabled = horarioValido && !pausaInvalida,
                         onClick = {
                             if (inicioMin != null && fimMin != null) {
                                 scope.launch {
@@ -297,6 +304,17 @@ fun EditorDiaRealScreen(
                 onValueChange = { pausaTexto = it },
                 label = { Text("Pausa (minutos)") },
                 singleLine = true,
+                isError = pausaInvalida,
+                supportingText = if (pausaInvalida) {
+                    {
+                        Text(
+                            "A pausa não pode ser maior do que o tempo de trabalho",
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                } else {
+                    null
+                },
                 modifier = Modifier.fillMaxWidth()
             )
 

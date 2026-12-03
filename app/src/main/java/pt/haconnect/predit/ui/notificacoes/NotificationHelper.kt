@@ -17,6 +17,7 @@ import pt.haconnect.predit.MainActivity
 import pt.haconnect.predit.R
 import pt.haconnect.predit.domain.calc.TipoAviso
 import pt.haconnect.predit.domain.calc.TurnoDoDia
+import pt.haconnect.predit.domain.calc.avisosAtivos
 import pt.haconnect.predit.domain.calc.textoDoAviso
 import pt.haconnect.predit.domain.calc.textoExpandidoDoAviso
 import pt.haconnect.predit.domain.calc.tituloDoAviso
@@ -45,12 +46,18 @@ object NotificationHelper {
     /** Base do id do aviso de 1 hora antes. Soma-se o epochDay para dois dias não colidirem. */
     const val ID_HORA_ANTES_BASE = 2000
 
-    /** Id do aviso pedido pelo botão "Testar aviso" do ecrã Mais. */
+    /** Id do aviso pedido à mão no botão de teste do ecrã Acerca (só em builds de debug). */
     const val ID_TESTE = 1999
 
     private const val TAG = "Predit"
 
-    /** Cria o canal. Chamar é inofensivo: se já existir, o Android ignora os valores novos. */
+    /**
+     * Cria o canal. Chamar é inofensivo: se já existir, o Android ignora os valores novos.
+     *
+     * O nome e a descrição são o que o utilizador lê em Definições › Apps › Predit › Notificações:
+     * "Avisos de turno" e "Aviso na véspera às 20:00 e 1 hora antes de cada turno". É lá — e não
+     * dentro da app — que se ligam e desligam os avisos.
+     */
     fun garantirCanal(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val canal = NotificationChannel(
@@ -58,7 +65,7 @@ object NotificationHelper {
             "Avisos de turno",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Aviso na véspera (20:00) e 1 hora antes de cada turno"
+            description = "Aviso na véspera às 20:00 e 1 hora antes de cada turno"
             enableVibration(true)
         }
         NotificationManagerCompat.from(context).createNotificationChannel(canal)
@@ -76,6 +83,32 @@ object NotificationHelper {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
+
+    /**
+     * O canal dos avisos está bloqueado nas Definições?
+     *
+     * É o interruptor "Avisos de turno" dentro das notificações da app: desligá-lo deixa a app
+     * notificar mas cala este canal. Um canal que ainda não existe (primeira abertura) não está
+     * bloqueado.
+     */
+    fun canalBloqueado(context: Context): Boolean {
+        val canal = NotificationManagerCompat.from(context).getNotificationChannel(CANAL_TURNOS)
+            ?: return false
+        return canal.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /**
+     * Os avisos de turno estão ativos?
+     *
+     * A app não tem interruptor próprio: quem manda é o Android. Ativos quando o sistema deixa a
+     * app notificar ([podeNotificar] — o interruptor das notificações da app, que no Android 13+ é
+     * também a permissão `POST_NOTIFICATIONS`) e o canal não está bloqueado ([canalBloqueado]).
+     *
+     * É esta a resposta que o `AgendadorAvisos` usa para marcar ou cancelar os alarmes, e a que o
+     * `AvisoTurnoReceiver` volta a confirmar antes de mostrar um aviso.
+     */
+    fun avisosAtivos(context: Context): Boolean =
+        avisosAtivos(podeNotificar(context), canalBloqueado(context))
 
     /**
      * Mostra um aviso de turno.

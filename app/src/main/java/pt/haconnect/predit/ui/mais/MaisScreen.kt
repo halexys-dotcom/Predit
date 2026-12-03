@@ -1,8 +1,5 @@
 package pt.haconnect.predit.ui.mais
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,7 +12,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
@@ -33,12 +29,8 @@ import androidx.compose.ui.unit.dp
 import pt.haconnect.predit.BuildConfig
 import pt.haconnect.predit.PreditApplication
 import pt.haconnect.predit.R
-import pt.haconnect.predit.data.prefs.NotificacoesStore
 import pt.haconnect.predit.data.repository.ContratoRepository
-import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
-import pt.haconnect.predit.ui.notificacoes.NotificationHelper
 import pt.haconnect.predit.ui.turnos.BadgeStatus
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,67 +52,6 @@ fun MaisScreen(
     val contrato by contratoRepository.observar().collectAsState(initial = null)
 
     val dataNula = contrato?.dataAdmissao == null
-
-    // Avisos de turno: a preferência (ligada/desligada) vive no DataStore e os alarmes no
-    // AlarmManager. Este ecrã só a liga, desliga e pede as permissões do Android (notificações no
-    // 13+ e "Alarmes e lembretes" no 12+).
-    val notificacoesStore = remember(context) { NotificacoesStore(context) }
-    val avisosLigados by notificacoesStore.observar().collectAsState(initial = false)
-    val scope = rememberCoroutineScope()
-
-    // A permissão recusada não pode ficar em silêncio: o interruptor volta a desligar-se sozinho e o
-    // utilizador tem de perceber que foi o Android, não a app, a travar os avisos.
-    var permissaoRecusada by remember { mutableStateOf(false) }
-    var resultadoDoTeste by remember { mutableStateOf<String?>(null) }
-
-    // Android 12+: sem "Alarmes e lembretes" os avisos são marcados na mesma, mas o sistema pode
-    // atrasá-los uns minutos. O valor é relido quando se volta das Definições (ver o launcher).
-    var alarmesExatosPermitidos by remember { mutableStateOf(AgendadorAvisos.podeMarcarExatos(context)) }
-
-    val pedidoDePermissao = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { concedida ->
-        if (concedida) {
-            permissaoRecusada = false
-            scope.launch {
-                // Primeiro a preferência: o reagendar lê-a para saber se marca alguma coisa.
-                notificacoesStore.definir(true)
-                AgendadorAvisos.reagendar(context)
-            }
-        } else {
-            permissaoRecusada = true
-            scope.launch { notificacoesStore.definir(false) }
-        }
-    }
-
-    val pedidoDeAlarmesExatos = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        // Voltámos das Definições: a permissão pode ter mudado, e com ela a exatidão dos alarmes.
-        alarmesExatosPermitidos = AgendadorAvisos.podeMarcarExatos(context)
-        if (alarmesExatosPermitidos) {
-            scope.launch { AgendadorAvisos.reagendar(context) }
-        }
-    }
-
-    val ligarAvisos: () -> Unit = {
-        if (NotificationHelper.podeNotificar(context)) {
-            permissaoRecusada = false
-            scope.launch {
-                notificacoesStore.definir(true)
-                AgendadorAvisos.reagendar(context)
-            }
-        } else {
-            // Só o Android 13+ tem permissão de notificações a pedir em runtime.
-            pedidoDePermissao.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    val desligarAvisos: () -> Unit = {
-        AgendadorAvisos.cancelarTodos(context)
-        resultadoDoTeste = null
-        scope.launch { notificacoesStore.definir(false) }
-    }
 
     // 12e A.3 - sem TopAppBar "Mais": o icone da app abre o ecra, sem barra de titulo.
     Scaffold(
@@ -391,161 +322,6 @@ fun MaisScreen(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            ElevatedCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("entrada-notificacoes")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Notifications,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = "Notificações de Turno",
-                                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (avisosLigados) {
-                                        "Aviso às 20:00 na véspera e 1 hora antes do turno"
-                                    } else {
-                                        "Desligadas: sem avisos de turno"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        Switch(
-                            checked = avisosLigados,
-                            onCheckedChange = { ligado ->
-                                if (ligado) ligarAvisos() else desligarAvisos()
-                            },
-                            modifier = Modifier.testTag("switch-notificacoes")
-                        )
-                    }
-
-                    if (permissaoRecusada) {
-                        Text(
-                            text = "Sem a permissão de notificações o Android não mostra os avisos. " +
-                                "Podes dá-la nas Definições da app.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
-
-                    if (avisosLigados) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        val mostrou = AgendadorAvisos.mostrarAvisoDeTeste(context)
-                                        resultadoDoTeste = if (mostrou) {
-                                            "Aviso enviado."
-                                        } else {
-                                            "Não há turno para anunciar."
-                                        }
-                                    }
-                                }
-                            ) {
-                                Text("Testar aviso")
-                            }
-
-                            resultadoDoTeste?.let { resultado ->
-                                Text(
-                                    text = resultado,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-
-                        // O teste que interessa: o alarme a sério, a uma hora certa, com o
-                        // telemóvel bloqueado. O de cima mostra a notificação sem passar pelo
-                        // AlarmManager e sem provar nada sobre o Doze.
-                        TextButton(
-                            onClick = {
-                                scope.launch {
-                                    val marcou = AgendadorAvisos.testarDaqui1Minuto(context)
-                                    resultadoDoTeste = if (marcou) {
-                                        "Aviso marcado para daqui a 1 minuto."
-                                    } else {
-                                        "Não há turno para anunciar."
-                                    }
-                                }
-                            }
-                        ) {
-                            Text("Testar daqui a 1 minuto")
-                        }
-
-                        Text(
-                            text = "Bloqueia o telemóvel e espera 1 minuto. Se o aviso não chegar, " +
-                                "vê a nota abaixo.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        if (!alarmesExatosPermitidos) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Para os avisos chegarem à hora certa, permite Alarmes e " +
-                                        "lembretes",
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                TextButton(
-                                    onClick = {
-                                        AgendadorAvisos.intentDeAlarmesExatos(context)
-                                            ?.let { pedidoDeAlarmesExatos.launch(it) }
-                                    }
-                                ) {
-                                    Text("Permitir")
-                                }
-                            }
-                        }
-                    }
-
-                    // Nota fixa: o caminho é do Honor, onde a gestão de bateria fecha a app e os
-                    // alarmes só tocam com a app em segundo plano permitida. Noutras marcas os
-                    // menus chamam-se de outra maneira, por isso o texto diz o telemóvel ("Se os
-                    // avisos não chegarem...").
-                    Text(
-                        text = "Se os avisos não chegarem com o telemóvel bloqueado: Definições › " +
-                            "Bateria › Início de aplicações › Predit › Gerir manualmente, e liga as " +
-                            "três opções.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
