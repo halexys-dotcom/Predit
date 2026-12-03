@@ -1,7 +1,7 @@
 {
-  "versionCode": 33,
-  "versionName": "2.4.0",
+  "versionCode": 34,
+  "versionName": "2.5.0",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.4.0/app-github-release.apk",
-  "changelog": "Novo importador para PDFs da Planete Pocket, leitura de página .mht do portal ICTS, proteção de postos ao importar ficheiros sem detalhes e mapeamento de dias sem horário."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.5.0/app-github-release.apk",
+  "changelog": "Avisos de turno por AlarmManager que chegam com a app fechada, permissões das notificações geridas pelas definições do Android, aviso do ajuste de bateria em Honor e Huawei e recusa de pausas maiores do que o tempo de trabalho."
 }

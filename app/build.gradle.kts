@@ -26,8 +26,8 @@ android {
         applicationId = "pt.haconnect.predit"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.4.0"
+        versionCode = 34
+        versionName = "2.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
