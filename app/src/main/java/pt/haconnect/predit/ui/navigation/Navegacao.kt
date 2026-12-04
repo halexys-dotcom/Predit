@@ -196,7 +196,10 @@ fun PreditApp() {
 
                 composable("mais/simulador-irs") {
                     SimuladorIrsScreen(
-                        onVoltar = { navController.popBackStack() }
+                        onVoltar = { navController.popBackStack() },
+                        // A situação familiar e a região vêm do Contrato: o «Editar» do resumo
+                        // leva lá em vez de as duplicar no simulador.
+                        onEditarContrato = { navController.navigate("contrato") }
                     )
                 }
 

@@ -1,15 +1,19 @@
 package pt.haconnect.predit.ui.mais
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -37,14 +41,22 @@ import pt.haconnect.predit.ui.turnos.TextoSemQuebra
  * «Repor». Para casado de 2 titulares há ainda o campo do cônjuge: preenchido, o cálculo passa
  * a ser em tributação conjunta (quociente conjugal).
  *
- * O abatimento do art. 70.º vem ligado por omissão e pode desligar-se no interruptor do topo;
- * as deduções à coleta são opcionais (vazio = 0,00 €, o cenário mais conservador).
+ * Fase 2 da 2.6 — a ordem inverteu-se. O resultado vem primeiro, num cartão com o que se paga ou
+ * recebe (o valor sem sinal: a palavra já diz o sentido) e as duas parcelas de onde ele sai, uma por
+ * linha ("IRS após deduções" e "Retido no ano"); as contas do ano ficam atrás de um botão, fechadas
+ * por omissão, e escondem as linhas a 0,00 €. Por baixo vêm os campos — cada nota debaixo do campo
+ * a que pertence — e, no fim, a situação familiar e a região, que não se editam aqui: vêm do
+ * Contrato, e o «Editar» leva lá. O aviso legal fecha o ecrã.
+ *
+ * O abatimento do art. 70.º vem ligado por omissão e pode desligar-se no interruptor; as deduções
+ * à coleta são opcionais (vazio = 0,00 €, o cenário mais conservador).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SimuladorIrsScreen(
     modifier: Modifier = Modifier,
-    onVoltar: () -> Unit = {}
+    onVoltar: () -> Unit = {},
+    onEditarContrato: () -> Unit = {}
 ) {
     val context = LocalContext.current.applicationContext as PreditApplication
     val db = context.database
@@ -99,6 +111,7 @@ fun SimuladorIrsScreen(
             ConteudoSimulador(
                 estado = estado,
                 viewModel = viewModel,
+                onEditarContrato = onEditarContrato,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
@@ -111,58 +124,28 @@ fun SimuladorIrsScreen(
 private fun ConteudoSimulador(
     estado: SimuladorUiState,
     viewModel: SimuladorIrsViewModel,
+    onEditarContrato: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    // As contas abrem-se a pedido e o pedido sobrevive à rotação: quem está a ler os números não
+    // os perde por virar o telemóvel.
+    var contasAbertas by rememberSaveable { mutableStateOf(false) }
+
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Quem é o contribuinte (só leitura): vem do contrato, não se edita aqui.
-        Rotulo("Situação familiar")
-        Text(situacaoFamiliar(estado), style = MaterialTheme.typography.bodyMedium)
-
-        Rotulo("Região fiscal")
-        Text(rotuloRegiao(estado.regiao), style = MaterialTheme.typography.bodyMedium)
-
-        Rotulo("IRS Jovem")
-        Text(
-            text = estado.percentagemIrsJovem?.let { "Ativo — isenção de $it %" }
-                ?: "Não aplicável neste ano",
-            style = MaterialTheme.typography.bodyMedium
+        CartaoResultado(
+            estado = estado,
+            contasAbertas = contasAbertas,
+            onAlternarContas = { contasAbertas = !contasAbertas }
         )
 
-        // Art. 70.º: ligado por omissão, como nos simuladores da praça, mas desligável para
-        // comparar com o cenário sem abatimento.
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Switch(
-                checked = estado.aplicarMinimoExistencia,
-                onCheckedChange = viewModel::atualizarAplicarMinimoExistencia,
-                modifier = Modifier.testTag("simulador-minimo-existencia")
-            )
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 12.dp)
-            ) {
-                Text(
-                    text = "Aplicar mínimo de existência (art. 70.º)",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-                Text(
-                    text = "Reduz o rendimento coletável nos rendimentos mais baixos. Deixa de " +
-                        "ter efeito acima de cerca de 15 900 €/ano.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+        if (contasAbertas) {
+            ContasDoAno(estado = estado)
         }
-
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
         Rotulo("Rendimento bruto anual (projeção)")
         OutlinedTextField(
@@ -177,6 +160,12 @@ private fun ConteudoSimulador(
                 .testTag("simulador-rendimento")
         )
         OrigemDoRendimento(estado = estado, onRepor = viewModel::reporRendimento)
+        Text(
+            text = "${estado.numeroPagamentos} pagamentos anuais é o habitual. " +
+                "O valor acima deve ser o total anual.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         // Casado de 2 titulares: com um valor aqui, o cálculo passa a ser em tributação
         // conjunta; vazio, é o cálculo individual de sempre.
@@ -219,12 +208,37 @@ private fun ConteudoSimulador(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        Text(
-            text = "${estado.numeroPagamentos} pagamentos anuais é o habitual. " +
-                "O valor acima deve ser o total anual.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        // Art. 70.º: ligado por omissão, como nos simuladores da praça, mas desligável para
+        // comparar com o cenário sem abatimento. O interruptor fecha os campos: é a última escolha
+        // do cenário, depois do rendimento e das deduções.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Switch(
+                checked = estado.aplicarMinimoExistencia,
+                onCheckedChange = viewModel::atualizarAplicarMinimoExistencia,
+                modifier = Modifier.testTag("simulador-minimo-existencia")
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 12.dp)
+            ) {
+                Text(
+                    text = "Aplicar mínimo de existência (art. 70.º)",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Reduz o rendimento coletável nos rendimentos mais baixos. Deixa de " +
+                        "ter efeito acima de cerca de 15 900 €/ano.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
 
         estado.aviso?.let { aviso ->
             Text(
@@ -236,96 +250,8 @@ private fun ConteudoSimulador(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-        Rotulo("Contas do ano")
-        val resultado = estado.resultado
-        if (resultado == null) {
-            Text(
-                text = "Sem dados para simular: escreve um rendimento anual válido.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            val aPagar = resultado.diferenca >= 0L
-            val cor = if (aPagar) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-
-            LinhaCalculo("Rendimento bruto anual", resultado.rendimentoBruto.milParaEuros())
-            LinhaCalculo(
-                if (estado.tributacaoConjunta) {
-                    "Dedução específica (2 × 8,54 IAS)"
-                } else {
-                    "Dedução específica (8,54 IAS)"
-                },
-                resultado.deducaoEspecifica.milParaEuros()
-            )
-            LinhaCalculo("Rendimento coletável", resultado.rendimentoColetavel.milParaEuros())
-            LinhaCalculo(
-                "Abatimento por mínimo de existência (art. 70.º)",
-                abatimentoFormatado(resultado.abatimentoMinimoExistencia)
-            )
-            LinhaCalculo(
-                "Coletável após abatimento",
-                resultado.coletavelAposAbatimento.milParaEuros()
-            )
-            LinhaCalculo(
-                estado.percentagemIrsJovem?.let { "Isenção IRS Jovem ($it %)" }
-                    ?: "Isenção IRS Jovem",
-                resultado.isencaoIrsJovem.milParaEuros()
-            )
-            LinhaCalculo("Coletável após IRS Jovem", resultado.coletavelAposJovem.milParaEuros())
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            LinhaCalculo("IRS devido", resultado.coletaDevida.milParaEuros(), destaque = true)
-
-            // O quociente não é imposto a mais: é a forma de o calcular. Aqui vê-se quanto a
-            // mesma soma pagaria tratada como um só titular (uma só dedução específica).
-            if (estado.tributacaoConjunta) {
-                LinhaCalculo(
-                    "Sem quociente conjugal seria",
-                    estado.coletaSeIndividual.milParaEuros()
-                )
-            }
-
-            LinhaCalculo("Retenções efetuadas no ano", resultado.retencoesEfetuadas.milParaEuros())
-            LinhaCalculo("Deduções à coleta", resultado.deducoesColetaAplicadas.milParaEuros())
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-            // O fecho das contas: quanto sai (a pagar) ou quanto volta (a receber).
-            LinhaCalculo(
-                if (aPagar) {
-                    "A PAGAR quando entregares o IRS"
-                } else {
-                    "A RECEBER quando entregares o IRS"
-                },
-                diferencaFormatada(resultado.diferenca),
-                destaque = true,
-                corValor = cor
-            )
-
-            // Fecho do modo conjunto: quanto se poupa face a tributar o agregado como um só.
-            if (estado.tributacaoConjunta) {
-                Text(
-                    text = "O quociente conjugal poupa-te " +
-                        "${estado.poupancaQuociente.milParaEuros()} face à tributação " +
-                        "individual do agregado.",
-                    modifier = Modifier.fillMaxWidth(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline
-                )
-            }
-
-            // Bruto que não chega à dedução específica: coletável a 0 e nada a pagar de IRS.
-            if (resultado.rendimentoBruto > 0L && resultado.rendimentoColetavel == 0L) {
-                Text(
-                    text = "O rendimento bruto não cobre a dedução específica: o coletável fica 0 " +
-                        "e o IRS devido também. É o esperado — um ano com pouco rendimento não " +
-                        "paga IRS.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        // A situação familiar e a região vêm do Contrato: aqui só se leem, com o atalho para lá.
+        ResumoDoContribuinte(estado = estado, onEditarContrato = onEditarContrato)
 
         Text(
             text = "Estimativa indicativa. Aplica o mínimo de existência (art. 70.º) e as " +
@@ -335,6 +261,289 @@ private fun ConteudoSimulador(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+/**
+ * O resultado primeiro: o cartão responde à pergunta que traz alguém ao simulador — quanto pago
+ * ou recebo? — antes de qualquer campo.
+ *
+ * A palavra (A PAGAR / A RECEBER) leva a cor do tema do caso, e o valor vem em letra grande. Por
+ * baixo ficam as duas parcelas de onde ele sai, cada uma na sua linha — o IRS após as deduções e o
+ * que já foi retido no ano —, em texto normal que quebra quando a letra do sistema cresce (nunca em
+ * [TextoSemQuebra]: uma linha só cortava a legenda com reticências). As contas linha a linha
+ * escondem-se atrás de um botão, fechado por omissão: quem só quer o número não tem de as ler. A
+ * seta aponta para baixo com as contas fechadas e para cima quando abrem.
+ *
+ * Sem resultado (rendimento ou cônjuge inválidos) o cartão não inventa números: diz que falta um
+ * valor válido e não mostra o botão das contas.
+ */
+@Composable
+private fun CartaoResultado(
+    estado: SimuladorUiState,
+    contasAbertas: Boolean,
+    onAlternarContas: () -> Unit
+) {
+    val resultado = estado.resultado
+    val cinza = MaterialTheme.colorScheme.onSurfaceVariant
+    val angulo by animateFloatAsState(
+        targetValue = if (contasAbertas) 180f else 0f,
+        label = "seta-contas-do-ano"
+    )
+
+    ElevatedCard(
+        shape = MaterialTheme.shapes.extraLarge,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Ao entregares o IRS",
+                style = MaterialTheme.typography.bodySmall,
+                color = cinza
+            )
+
+            if (resultado == null) {
+                TextoSemQuebra(
+                    texto = "—",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Escreve um rendimento anual válido para veres as contas.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cinza
+                )
+            } else {
+                val aPagar = resultado.diferenca >= 0L
+                val cor = if (aPagar) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextoSemQuebra(
+                        texto = if (aPagar) "A PAGAR" else "A RECEBER",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cor
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    TextoSemQuebra(
+                        texto = diferencaAbsolutaFormatada(resultado.diferenca),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cor
+                    )
+                }
+
+                Text(
+                    text = "IRS após deduções ${resultado.coletaAposDeducoes.milParaEuros()}\n" +
+                        "Retido no ano ${resultado.retencoesEfetuadas.milParaEuros()}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cinza
+                )
+
+                OutlinedButton(
+                    onClick = onAlternarContas,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("simulador-contas-do-ano")
+                ) {
+                    TextoSemQuebra(
+                        texto = "Ver as contas do ano",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowDown,
+                        contentDescription = null,
+                        modifier = Modifier.rotate(angulo)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * As contas do ano, linha a linha, quando o utilizador as pede.
+ *
+ * Esconde as linhas a 0,00 €: um IRS Jovem que não se aplica, um abatimento que não houve e umas
+ * retenções a zero não são informação — eram onze linhas para dois ou três números. O IRS devido e
+ * o fecho das contas continuam a negrito, e o fecho leva a cor do caso (a pagar ou a receber).
+ */
+@Composable
+private fun ContasDoAno(estado: SimuladorUiState) {
+    val resultado = estado.resultado ?: return
+    val aPagar = resultado.diferenca >= 0L
+    val cor = if (aPagar) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LinhaSeNaoZero("Rendimento bruto anual", resultado.rendimentoBruto)
+        LinhaSeNaoZero(
+            rotulo = if (estado.tributacaoConjunta) {
+                "Dedução específica (2 × 8,54 IAS)"
+            } else {
+                "Dedução específica (8,54 IAS)"
+            },
+            valor = resultado.deducaoEspecifica
+        )
+        LinhaSeNaoZero("Rendimento coletável", resultado.rendimentoColetavel)
+        LinhaSeNaoZero(
+            rotulo = "Abatimento por mínimo de existência (art. 70.º)",
+            valor = resultado.abatimentoMinimoExistencia,
+            formata = ::abatimentoFormatado
+        )
+        LinhaSeNaoZero("Coletável após abatimento", resultado.coletavelAposAbatimento)
+        LinhaSeNaoZero(
+            rotulo = estado.percentagemIrsJovem?.let { "Isenção IRS Jovem ($it %)" }
+                ?: "Isenção IRS Jovem",
+            valor = resultado.isencaoIrsJovem
+        )
+        LinhaSeNaoZero("Coletável após IRS Jovem", resultado.coletavelAposJovem)
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        LinhaSeNaoZero("IRS devido", resultado.coletaDevida, destaque = true)
+
+        // O quociente não é imposto a mais: é a forma de o calcular. Aqui vê-se quanto a mesma soma
+        // pagaria tratada como um só titular (uma só dedução específica).
+        if (estado.tributacaoConjunta) {
+            LinhaSeNaoZero("Sem quociente conjugal seria", estado.coletaSeIndividual)
+        }
+
+        LinhaSeNaoZero("Retenções efetuadas no ano", resultado.retencoesEfetuadas)
+        LinhaSeNaoZero("Deduções à coleta", resultado.deducoesColetaAplicadas)
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+        // O fecho das contas: quanto sai (a pagar) ou quanto volta (a receber).
+        LinhaSeNaoZero(
+            rotulo = if (aPagar) {
+                "A PAGAR quando entregares o IRS"
+            } else {
+                "A RECEBER quando entregares o IRS"
+            },
+            valor = resultado.diferenca,
+            destaque = true,
+            corValor = cor,
+            formata = ::diferencaFormatada
+        )
+
+        // Fecho do modo conjunto: quanto se poupa face a tributar o agregado como um só.
+        if (estado.tributacaoConjunta) {
+            Text(
+                text = "O quociente conjugal poupa-te " +
+                    "${estado.poupancaQuociente.milParaEuros()} face à tributação " +
+                    "individual do agregado.",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.outline
+            )
+        }
+
+        // Bruto que não chega à dedução específica: coletável a 0 e nada a pagar de IRS.
+        if (resultado.rendimentoBruto > 0L && resultado.rendimentoColetavel == 0L) {
+            Text(
+                text = "O rendimento bruto não cobre a dedução específica: o coletável fica 0 " +
+                    "e o IRS devido também. É o esperado — um ano com pouco rendimento não " +
+                    "paga IRS.",
+                modifier = Modifier.padding(top = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * Quem é o contribuinte e de onde vêm as regras — no fim, não no topo.
+ *
+ * A situação familiar e a região não se editam aqui: vêm do Contrato e é lá que se mudam. Por isso
+ * o resumo é uma linha de leitura com o atalho «Editar» ao lado, e não três campos desativados. O
+ * IRS Jovem só aparece quando se aplica.
+ */
+@Composable
+private fun ResumoDoContribuinte(estado: SimuladorUiState, onEditarContrato: () -> Unit) {
+    val cinza = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = resumoFamiliar(estado),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = "${rotuloRegiao(estado.regiao)} · vem do Contrato",
+                style = MaterialTheme.typography.bodySmall,
+                color = cinza
+            )
+            estado.percentagemIrsJovem?.let { percentagem ->
+                Text(
+                    text = "IRS Jovem: isenção de $percentagem %",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = cinza
+                )
+            }
+        }
+        TextButton(
+            onClick = onEditarContrato,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("simulador-editar-contrato")
+        ) {
+            Text("Editar")
+        }
+    }
+}
+
+/**
+ * Uma linha das contas que só existe quando tem valor.
+ *
+ * A regra do ecrã é não mostrar 0,00 €: um abatimento que não houve, um IRS Jovem que não se aplica
+ * e umas retenções a zero não dizem nada. [formata] permite os dois formatos que não são o simples
+ * "x €": o abatimento (que sai ao rendimento, com o sinal) e a diferença (com o sinal explícito de
+ * quem paga a quem).
+ */
+@Composable
+private fun LinhaSeNaoZero(
+    rotulo: String,
+    valor: Long,
+    destaque: Boolean = false,
+    corValor: Color? = null,
+    formata: (Long) -> String = { it.milParaEuros() }
+) {
+    if (valor == 0L) return
+    LinhaCalculo(
+        rotulo = rotulo,
+        valor = formata(valor),
+        destaque = destaque,
+        corValor = corValor
+    )
 }
 
 /**
@@ -410,20 +619,15 @@ private fun Rotulo(texto: String) {
     )
 }
 
-/** A situação familiar do contrato e o modo de cálculo que está a ser usado. */
-private fun situacaoFamiliar(estado: SimuladorUiState): String {
+/** "Casado(a) · 2 titulares · 2 dependentes": a linha de resumo do fim do ecrã. */
+private fun resumoFamiliar(estado: SimuladorUiState): String {
     val titulares = if (estado.titulares == 1) "1 titular" else "${estado.titulares} titulares"
     val dependentes = when (estado.numeroDependentes) {
         0 -> "0 dependentes"
         1 -> "1 dependente"
         else -> "${estado.numeroDependentes} dependentes"
     }
-    val modo = if (estado.tributacaoConjunta) {
-        "Tributação conjunta (quociente conjugal)"
-    } else {
-        "Tributação individual"
-    }
-    return "${rotuloEstadoCivil(estado.estadoCivil)}, $titulares · $dependentes · $modo"
+    return "${rotuloEstadoCivil(estado.estadoCivil)} · $titulares · $dependentes"
 }
 
 /** Rótulo do estado civil como no Contrato: o nome da enum não se mostra a ninguém. */
@@ -444,11 +648,20 @@ private fun rotuloRegiao(regiao: String): String = when (regiao) {
 }
 
 /**
- * O abatimento mostra-se sempre — 0,00 € quando não há — para se ver que foi considerado.
- * Positivo leva o sinal, porque sai ao rendimento coletável.
+ * O abatimento só aparece quando há o que abater: 0,00 € é uma linha que não diz nada e que o
+ * ecrã esconde, como todas as outras ([LinhaSeNaoZero]). Positivo leva o sinal, porque sai ao
+ * rendimento coletável.
  */
 private fun abatimentoFormatado(abatimento: Long): String =
     if (abatimento <= 0L) 0L.milParaEuros() else "\u2212" + abatimento.milParaEuros()
+
+/**
+ * O valor do cartão sai sem sinal: a palavra ao lado (A PAGAR / A RECEBER) já diz de que lado cai, e
+ * um "+" ou um "−" era a mesma informação dita duas vezes. Na tabela das contas o sinal mantém-se
+ * ([diferencaFormatada]), porque lá não há palavra nenhuma a explicar o sentido.
+ */
+private fun diferencaAbsolutaFormatada(diferenca: Long): String =
+    (if (diferenca < 0L) -diferenca else diferenca).milParaEuros()
 
 /** "+688,00 €" / "−7 520,73 €": com o sinal explícito não há dúvida de quem paga a quem. */
 private fun diferencaFormatada(diferenca: Long): String {
