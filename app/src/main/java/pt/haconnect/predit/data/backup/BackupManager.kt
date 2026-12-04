@@ -102,7 +102,7 @@ class BackupManager(
             val temp = criarDumpTemp()
             try {
                 val out = context.contentResolver.openOutputStream(uri, "wt")
-                    ?: return@withContext Result.failure(IllegalStateException("nao consegui abrir o destino"))
+                    ?: return@withContext Result.failure(IllegalStateException("não consegui abrir o destino"))
                 out.use { temp.inputStream().use { ins -> ins.copyTo(it) } }
                 Result.success(Unit)
             } finally {
@@ -124,24 +124,24 @@ class BackupManager(
             temp.delete()
             try {
                 val input = context.contentResolver.openInputStream(uri)
-                    ?: return@withContext Result.failure(IllegalStateException("nao consegui abrir o ficheiro"))
+                    ?: return@withContext Result.failure(IllegalStateException("não consegui abrir o ficheiro"))
                 input.use { ins -> temp.outputStream().use { ins.copyTo(it) } }
 
                 if (!temCabecalhoSqlite(temp)) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("o ficheiro nao parece ser uma base de dados SQLite")
+                        IllegalArgumentException("o ficheiro não parece ser uma base de dados SQLite")
                     )
                 }
                 val versao = lerUserVersion(temp)
                 if (versao <= 0) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("nao consegui ler a versao do ficheiro")
+                        IllegalArgumentException("não consegui ler a versão do ficheiro")
                     )
                 }
                 if (versao > PreditDatabase.VERSAO_BD) {
                     return@withContext Result.failure(
                         IllegalArgumentException(
-                            "backup da versao $versao; esta app suporta ate ${PreditDatabase.VERSAO_BD}"
+                            "backup da versão $versao; esta app suporta até ${PreditDatabase.VERSAO_BD}"
                         )
                     )
                 }
