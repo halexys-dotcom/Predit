@@ -127,16 +127,11 @@ fun PreditApp() {
                                 restoreState = true
                             }
                         },
-                        // Fase 19: com o modo de escala em PDF o estado vazio da Escala manda para
-                        // o Menu Mais, que é onde está o Importar Horário.
-                        onNavegarParaMais = {
-                            navController.navigate(Destino.MAIS.rota) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                        // Fase 19/2.6: com o modo de escala em PDF o estado vazio da Escala abre
+                        // directamente o Importar escala — o Menu Mais deixou de ser caminho
+                        // obrigatório para quem só quer trazer o ficheiro do mês.
+                        onNavegarParaImportarEscala = {
+                            navController.navigate("mais/importar-pdf")
                         },
                         onNavegarParaMarcarAusencia = { epochDay ->
                             navController.navigate("escala/ausencia/nova?dataInicio=$epochDay")

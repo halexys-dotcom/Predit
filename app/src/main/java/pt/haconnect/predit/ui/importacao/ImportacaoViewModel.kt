@@ -27,10 +27,13 @@ import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.TIPO_ESCALA_ROTACAO
 import pt.haconnect.predit.domain.calc.diasProjetadosPara
 import pt.haconnect.predit.domain.importacao.AcaoImportacaoDia
+import pt.haconnect.predit.domain.importacao.BYTES_DO_TIPO_FICHEIRO
 import pt.haconnect.predit.domain.importacao.CODIGO_SEM_HORARIO
 import pt.haconnect.predit.domain.importacao.DestinoCodigo
 import pt.haconnect.predit.domain.importacao.DiaRevisao
 import pt.haconnect.predit.domain.importacao.LeitorMhtml
+import pt.haconnect.predit.domain.importacao.TipoFicheiro
+import pt.haconnect.predit.domain.importacao.detetarTipoFicheiro
 import pt.haconnect.predit.domain.importacao.LeituraPortal
 import pt.haconnect.predit.domain.importacao.PlanoImportado
 import pt.haconnect.predit.domain.importacao.decidirImportacaoDia
@@ -74,6 +77,45 @@ private const val MIN_CARACTERES_DE_TEXTO = 20
  * memória seria a maneira mais fácil de a app morrer sem explicação.
  */
 private const val LIMITE_BYTES_MHT = 10 * 1024 * 1024
+
+/**
+ * O que o utilizador lê quando o ficheiro escolhido não serve em nenhum dos dois caminhos.
+ *
+ * O seletor é único e não filtra tipos, por isso uma fotografia, um `.docx` ou um `.zip` chegam
+ * cá. Quem os recusa é o leitor da página, com a frase dele; ao utilizador diz-se o que ele tem de
+ * fazer e que ficheiros a app aceita. A frase do leitor não se toca — a tradução faz-se aqui.
+ */
+private const val MENSAGEM_FICHEIRO_DESCONHECIDO =
+    "Este ficheiro não é um PDF nem uma página guardada (.mht). Escolhe outro."
+
+/**
+ * A recusa do leitor da página para um ficheiro que não é uma página guardada.
+ *
+ * Espelha a mensagem de `LeitorMhtml.html`; é por ela que se reconhece o caso e se troca pela
+ * [MENSAGEM_FICHEIRO_DESCONHECIDO]. Se a frase do leitor mudar, a comparação deixa de casar e o
+ * utilizador vê a frase dele — que continua a ser verdade, só não diz que ficheiros a app aceita.
+ */
+private const val MENSAGEM_NAO_E_PAGINA_GUARDADA = "o ficheiro não é uma página guardada"
+
+/**
+ * O que o utilizador lê quando o ficheiro é uma página guardada mas a escala não sai de lá.
+ *
+ * Duas frases do leitor levam aqui — "o formato do portal mudou" e "não encontrei a página da
+ * escala" —, porque nenhuma diz o que ele pode fazer. A frase nova diz o que confirmar e o que
+ * significa insistir: com um `.mht` que não é a escala, o problema é o ficheiro; se for a escala
+ * certa, então o formato pode ter mudado.
+ */
+private const val MENSAGEM_ESCALA_NAO_LIDA =
+    "Não consegui ler a escala deste ficheiro. Confirma que é a escala do mês (PDF ou página " +
+        "guardada). Se for e continuar a falhar, o formato pode ter mudado."
+
+/**
+ * Espelham as frases de `LeitorPortalIcts` e de `LeitorMhtml`; é por elas que se reconhece o caso e
+ * se troca pela [MENSAGEM_ESCALA_NAO_LIDA]. Se a frase do leitor mudar, a comparação deixa de casar
+ * e o utilizador vê a frase dele — que continua a ser verdade, só não diz o que fazer.
+ */
+private const val MENSAGEM_FORMATO_DO_PORTAL_MUDOU = "o formato do portal mudou"
+private const val MENSAGEM_NAO_ENCONTREI_A_ESCALA = "não encontrei a página da escala"
 
 /** De onde veio o plano que está no ecrã. Decide a mensagem de erro e a regra de substituição. */
 enum class ModoImportacao { NENHUM, PDF, PORTAL }
@@ -157,12 +199,45 @@ class ImportacaoViewModel(
     val uiState: StateFlow<ImportacaoUiState> = _uiState.asStateFlow()
 
     /**
+     * O ficheiro escolhido no seletor único do ecrã.
+     *
+     * Há um seletor só, que aceita todos os tipos de ficheiro: o `.mht` não tem um MIME em que se
+     * possa confiar (cada gestor de ficheiros identifica-o à sua maneira) e um filtro deixava-o
+     * invisível em alguns telemóveis. O tipo decide-se pelos primeiros bytes — [detetarTipoFicheiro]
+     * — e o caminho de leitura é o de sempre: [selecionarPdf] ou [selecionarPortal]. Nada muda nos
+     * leitores, incluindo as mensagens de erro: um ficheiro que não serve cai no leitor da página e
+     * recebe a explicação dele.
+     */
+    fun escolherFicheiro(uri: Uri) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(aCarregar = true, erro = null) }
+
+            val inicio = try {
+                withContext(Dispatchers.IO) { lerInicio(uri, BYTES_DO_TIPO_FICHEIRO) }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(
+                        aCarregar = false,
+                        erro = "Não consegui abrir o ficheiro. Escolhe-o outra vez."
+                    )
+                }
+                return@launch
+            }
+
+            when (detetarTipoFicheiro(inicio)) {
+                TipoFicheiro.PDF -> selecionarPdf(uri)
+                TipoFicheiro.PAGINA_PORTAL -> selecionarPortal(uri)
+            }
+        }
+    }
+
+    /**
      * Lê a página do portal escolhida e deixa a revisão no estado.
      *
      * `LeitorMhtml.html(bytes)` tira o HTML do `.mht` e `lerPortalIcts(html)` lê a tabela da
      * escala. Os dois falham com uma mensagem em português — ficheiro que não é uma página
-     * guardada, página sem a escala, formato que mudou — e é essa mensagem que o utilizador vê:
-     * nunca uma lista vazia sem explicação.
+     * guardada, página sem a escala, formato que mudou — e é [mensagemDoLeitor] que a traduz para o
+     * que o utilizador lê: nunca uma lista vazia sem explicação.
      */
     fun selecionarPortal(uri: Uri) {
         viewModelScope.launch {
@@ -657,15 +732,43 @@ class ImportacaoViewModel(
     }
 
     /**
-     * A mensagem que o utilizador lê quando a página não se lê.
+     * A mensagem que o utilizador lê quando o ficheiro não se lê.
      *
-     * As do leitor já são para ele — "o ficheiro não é uma página guardada", "o formato do portal
-     * mudou", "não encontrei a página da escala" — e passam tal e qual; o resto é um erro que ele
-     * não pode resolver e leva o contexto.
+     * Três frases do leitor não passam: as duas que dizem que a página não serve de escala
+     * ([MENSAGEM_FORMATO_DO_PORTAL_MUDOU], [MENSAGEM_NAO_ENCONTREI_A_ESCALA]) trocam-se por
+     * [MENSAGEM_ESCALA_NAO_LIDA], e a recusa do ficheiro que não é página nenhuma
+     * ([MENSAGEM_NAO_E_PAGINA_GUARDADA]) por [MENSAGEM_FICHEIRO_DESCONHECIDO] — com o seletor único,
+     * quem escolhe uma fotografia precisa de saber que a app aceita PDF e `.mht`. O resto passa tal e
+     * qual: já é uma frase em português sobre o ficheiro, e o contexto de um erro que ele não pode
+     * resolver é o que o leitor sabe e o ecrã não.
      */
     private fun mensagemDoLeitor(e: Exception): String = when (e) {
-        is IllegalArgumentException -> e.message ?: "o ficheiro não é uma página do portal"
+        is IllegalArgumentException -> when (e.message) {
+            MENSAGEM_NAO_E_PAGINA_GUARDADA -> MENSAGEM_FICHEIRO_DESCONHECIDO
+            MENSAGEM_FORMATO_DO_PORTAL_MUDOU, MENSAGEM_NAO_ENCONTREI_A_ESCALA -> MENSAGEM_ESCALA_NAO_LIDA
+            else -> e.message ?: "o ficheiro não é uma página do portal"
+        }
+
         else -> "Não consegui ler o ficheiro: ${e.localizedMessage ?: "erro desconhecido"}"
+    }
+
+    /**
+     * Os primeiros [quantos] bytes do ficheiro escolhido.
+     *
+     * Só a assinatura, não o ficheiro todo: uma fotografia de 8 MB escolhida por engano não pode ser
+     * lida para a memória só para se saber que não é uma escala. Um ficheiro mais curto do que
+     * [quantos] devolve o que tiver (um ficheiro vazio devolve um `ByteArray` vazio).
+     */
+    private suspend fun lerInicio(uri: Uri, quantos: Int): ByteArray = withContext(Dispatchers.IO) {
+        val resolver = getApplication<Application>().contentResolver
+        val entrada = resolver.openInputStream(uri)
+            ?: throw IllegalArgumentException("não consegui abrir o ficheiro")
+
+        entrada.use { fluxo ->
+            val bloco = ByteArray(quantos)
+            val lidos = fluxo.read(bloco)
+            if (lidos <= 0) ByteArray(0) else bloco.copyOf(lidos)
+        }
     }
 
     /**

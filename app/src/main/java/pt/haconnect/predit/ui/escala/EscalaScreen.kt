@@ -22,7 +22,6 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -76,7 +75,7 @@ import java.util.Locale
 fun EscalaScreen(
     modifier: Modifier = Modifier,
     onNavegarParaTurnos: () -> Unit = {},
-    onNavegarParaMais: () -> Unit = {},
+    onNavegarParaImportarEscala: () -> Unit = {},
     onNavegarParaMarcarAusencia: (Long) -> Unit = {},
     onNavegarParaRegistoReal: (Long) -> Unit = {}
 ) {
@@ -189,11 +188,12 @@ fun EscalaScreen(
                             )
 
                             // Fase 19: em modo PDF a app não projeta escala nenhuma — a mensagem
-                            // diz o que falta (importar o PDF do mês) e o botão leva ao Menu Mais.
+                            // diz o que falta e o botão abre o Importar escala, um toque a menos
+                            // do que passar pelo Menu Mais (2.6).
                             val modoPdf = uiState.tipoEscala == TIPO_ESCALA_PDF_MENSAL
                             Text(
                                 text = if (modoPdf) {
-                                    "Sem escala neste mês. Importa o PDF da empresa em Mais → Importar Horário."
+                                    "Sem escala neste mês. Importa a tua escala para começar."
                                 } else {
                                     "Ainda não há escala. Cria uma rotação em Turnos e aplica-a."
                                 },
@@ -203,16 +203,16 @@ fun EscalaScreen(
                             )
 
                             Button(
-                                onClick = if (modoPdf) onNavegarParaMais else onNavegarParaTurnos,
+                                onClick = if (modoPdf) onNavegarParaImportarEscala else onNavegarParaTurnos,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
-                                    imageVector = if (modoPdf) Icons.Default.MoreVert else Icons.Default.Refresh,
+                                    imageVector = if (modoPdf) Icons.Default.Add else Icons.Default.Refresh,
                                     contentDescription = null,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text(if (modoPdf) "Ir para Mais" else "Ir para Turnos")
+                                Text(if (modoPdf) "Importar escala" else "Ir para Turnos")
                             }
                         }
                     }
