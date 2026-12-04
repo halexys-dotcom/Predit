@@ -425,6 +425,18 @@ data class ReciboUiState(
     val liquidoReal: Long = 0L,
     val guardado: Boolean = false,
     val temAlteracoes: Boolean = false,
+    /**
+     * v2.6 (fase 3, ronda 3): o utilizador já introduziu algum valor **real** neste mês — escreveu-o
+     * à mão ou importou-o do PDF.
+     *
+     * Falso enquanto o real que se vê nas linhas é apenas o preenchimento por omissão com o
+     * estimado ([linhaConferencia]): num mês sem recibo gravado é isso que acontece em todas as
+     * linhas, e o cartão lia esse valor como conferência feita — Dezembro de 2026 mostrava o
+     * líquido real igual ao estimado. Não se usa [temAlteracoes] porque ele também fica verdadeiro
+     * quando só o cabeçalho muda (nota, data de fecho, IRS retido), e uma nota escrita não é um
+     * valor real conferido. Quem decide o cartão é [mostrarLiquidoReal].
+     */
+    val realIntroduzido: Boolean = false,
     val mensagemErro: String? = null,
     /** O catálogo/parâmetros ainda não chegaram: o ecrã mostra "a carregar", não uma lista vazia. */
     val carregando: Boolean = false,
@@ -868,6 +880,15 @@ class ReciboViewModel(
 
         val abonosReal = linhas.filter { it.natureza == NaturezaRubrica.ABONO }.sumOf { it.valorReal }
         val descontosReal = linhas.filter { it.natureza == NaturezaRubrica.DESCONTO }.sumOf { it.valorReal }
+        // v2.6 (fase 3, ronda 3): o que distingue "real preenchido por omissão com o estimado" de
+        // "real escrito pelo utilizador ou importado do PDF" é a existência de uma edição com valor
+        // legível neste mês. `_edicoes` só ganha entradas em dois sítios — [atualizarValorReal], que
+        // é o utilizador a escrever num campo, e [aplicarReciboImportado], que é o PDF a escrever
+        // todas as rubricas — e o "Guardar" limpa-as (o que está gravado passa a ser a referência).
+        // O preenchimento por omissão de [linhaConferencia] nunca lá passa, e é essa a diferença.
+        // Texto inválido (`valor == null`, um campo com lixo) não conta: não há valor real a somar e
+        // a linha cai para o estimado, como antes.
+        val realIntroduzido = edicoesDoMes.values.any { it.valor != null }
         val temAlteracoesLinhas = linhas.any { linha ->
             val guardada = guardadasPorId[linha.rubricaId]
             if (guardada != null) linha.valorReal != guardada.valorReal
@@ -901,6 +922,7 @@ class ReciboViewModel(
             liquidoReal = abonosReal - descontosReal,
             guardado = mesGuardado != null,
             temAlteracoes = temAlteracoes,
+            realIntroduzido = realIntroduzido,
             mensagemErro = fontes.cabecalho.mensagemErro,
             dataFechoTexto = textoDataFecho(fontes, mesGuardado),
             irsRetidoAnoTexto = textoIrsRetido(fontes, mesGuardado),

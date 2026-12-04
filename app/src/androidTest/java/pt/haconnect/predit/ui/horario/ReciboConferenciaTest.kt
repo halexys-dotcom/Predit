@@ -5,7 +5,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -150,13 +149,10 @@ class ReciboConferenciaTest {
         }
     }
 
-    /** Para ícones, que têm contentDescription em vez de texto. */
-    private fun esperarPorDescricao(descricao: String, timeoutMs: Long = 10_000) {
+    /** Para um nó marcado com testTag (v2.6, fase 3: o cartão de totais é o marcador do ecrã). */
+    private fun esperarPorTag(tag: String, timeoutMs: Long = 10_000) {
         composeTestRule.waitUntil(timeoutMs) {
-            composeTestRule
-                .onAllNodesWithContentDescription(descricao)
-                .fetchSemanticsNodes()
-                .isNotEmpty()
+            composeTestRule.onAllNodes(hasTestTag(tag)).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -167,15 +163,14 @@ class ReciboConferenciaTest {
         esperarPorTexto("Recibo de vencimento")
 
         // O toque no cartão às vezes cai a meio da transição e não navega: repete até o
-        // ecrã abrir. O marcador é a action do topo do recibo ("Ir para hoje"): desde a Fase 12a
-        // (commit 900f815) os botões da barra são ícones e o antigo texto "Hoje" já não existe
-        // nesse ecrã — esperar por ele fazia o ciclo repetir depois de já ter navegado, e o toque
-        // seguinte no cartão falhava contra o ecrã do recibo (falha intermitente).
+        // ecrã abrir. O marcador é o cartão de totais (v2.6, fase 3): os quatro ícones da barra
+        // deram lugar a "Guardar" em texto + ⋮, e o antigo "Ir para hoje" passou a item do menu
+        // — esperar por ele fazia o ciclo repetir depois de já ter navegado.
         var tentativas = 0
         while (tentativas < 4) {
             composeTestRule.onNodeWithTag("entrada-recibo").performClick()
             try {
-                esperarPorDescricao("Ir para hoje", timeoutMs = 8_000)
+                esperarPorTag("cartao-totais", timeoutMs = 8_000)
                 break
             } catch (_: ComposeTimeoutException) {
                 tentativas++
@@ -253,7 +248,9 @@ class ReciboConferenciaTest {
         // vencimentoDoContratoMil). Fase 18c: a lista mostra só o nome da rubrica (o código
         // VENC/HNOT/D01 deixou de aparecer).
         composeTestRule.onNodeWithText("Vencimento").assertExists()
-        composeTestRule.onNodeWithText("Estimado: ${vencimentoComEuro()}").assertExists()
+        // v2.6 (fase 3, acerto visual): o rótulo passou de "Estimado:" para "est." — só o
+        // seletor de texto muda; o valor esperado continua a ser o do CCT da categoria.
+        composeTestRule.onNodeWithText("est. ${vencimentoComEuro()}").assertExists()
 
         // O miolo e o fim do catálogo, depois de rolar até lá (a lista é lazy)
         irParaRubrica("D01")
@@ -267,9 +264,12 @@ class ReciboConferenciaTest {
         // importado nem nada escrito, por isso as duas estão a zero e não aparecem na lista.
         composeTestRule.onNodeWithText("Outros").assertDoesNotExist()
 
-        // Mês sem recibo: o cabeçalho di-lo e não há nada para apagar
+        // Mês sem recibo e sem nenhum campo tocado: o cartão abre em "— / por conferir" e a linha
+        // "Sem recibo introduzido" já não existe debaixo dele (v2.6, fase 3, ronda 3: o cartão passa
+        // a dizer o mesmo, em âmbar). Nada para apagar.
         irParaRubrica("VENC")
-        composeTestRule.onNodeWithText("Sem recibo introduzido").assertExists()
+        composeTestRule.onNodeWithText("por conferir").assertExists()
+        composeTestRule.onNodeWithText("Sem recibo introduzido").assertDoesNotExist()
         // As acções da barra são ícones desde a Fase 12a: o apagar vive no menu de overflow.
         composeTestRule.onNodeWithContentDescription("Mais opções").performClick()
         composeTestRule.onNodeWithText("Apagar registo").assertIsNotEnabled()
