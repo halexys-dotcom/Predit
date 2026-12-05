@@ -7,10 +7,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,22 +23,29 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pt.haconnect.predit.PreditApplication
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.formatarHoraMin
+import pt.haconnect.predit.domain.calc.pausaMaiorDoQueOTrabalho
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.TipoTurno
 import pt.haconnect.predit.ui.notificacoes.AgendadorAvisos
 
 /**
- * 12c D — paleta expandida de 8 para 24 cores (3 linhas de 8 no FlowRow do editor).
- * A primeira cor livre desta lista é também a sugestão automática para um tipo novo.
+ * 12c D — paleta de 24 cores, e a única definição das cores que a app sabe gravar.
+ *
+ * v2.6 (fase 4) — voltou a ser também a grelha do editor de turnos: as 24 de [CORES_DO_EDITOR] são
+ * estas mesmas, pela mesma ordem, em três linhas de oito.
  */
 val PALETA_CORES = listOf(
     // Linha 1 — vermelhos, laranjas, amarelos
@@ -79,7 +89,19 @@ fun CategoriaTurno.nomeFormatado(): String {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+/**
+ * Editor de um tipo de turno (novo quando [tipoId] é 0, senão o turno com esse id).
+ *
+ * v2.6 (fase 4) — a ordem do ecrã passou a ser a da maqueta: nome, horário com a duração à vista,
+ * cor, pré-visualização, e as opções que quase ninguém muda recolhidas no fim ("Opções avançadas":
+ * abreviatura, emoji, pausa, categoria e ativo). O "Guardar" saiu da barra do topo e passou a ser
+ * uma pílula fixa em baixo — só há um sítio para gravar, e é o que o polegar alcança.
+ *
+ * O que não mudou: as validações (nome, abreviatura obrigatória até 6 letras, horário válido,
+ * pausa que não engole o turno), o diálogo de descartar alterações, o reagendamento dos avisos ao
+ * gravar e o `salvarTipoTurno` do ViewModel.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorTipoTurnoScreen(
     tipoId: Long,
@@ -94,22 +116,28 @@ fun EditorTipoTurnoScreen(
 
     val tiposTurno by turnosViewModel.tiposTurno.collectAsState()
 
+    val editando = tipoId != 0L
+
+    // As cores que os outros turnos ativos usam. O turno em edição conta de fora: a cor dele é a
+    // dele, e é o contorno (não o pontinho) que a marca na grelha.
     val coresEmUso = remember(tiposTurno, tipoId) {
-        tiposTurno
-            .filter { it.id != tipoId && it.ativo }
-            .associateBy({ it.cor }, { it.nome })
+        coresEmUsoPorOutrosTurnos(tiposTurno, turnoEmEdicaoId = tipoId)
     }
 
-    val primeiraCorLivre = remember(coresEmUso) {
-        PALETA_CORES.firstOrNull { it !in coresEmUso } ?: PALETA_CORES.first()
-    }
+    // Cor sugerida num turno novo: a primeira das 24 que nenhum turno ativo usa.
+    val primeiraCorLivre = remember(coresEmUso) { corSugerida(coresEmUso.keys) }
 
     var nome by rememberSaveable { mutableStateOf("") }
     var abreviatura by rememberSaveable { mutableStateOf("") }
+    // A sugestão do nome escreve na abreviatura enquanto o utilizador não lhe tocar. Num turno já
+    // gravado começa desligada: a abreviatura que ele tem não se sobrepõe a nada.
+    var abreviaturaTocada by rememberSaveable { mutableStateOf(editando) }
     var emoji by rememberSaveable { mutableStateOf("") }
     var categoria by rememberSaveable { mutableStateOf(CategoriaTurno.TRABALHO) }
     var cor by rememberSaveable { mutableStateOf(primeiraCorLivre) }
+    var corTocada by rememberSaveable { mutableStateOf(editando) }
     var ativo by rememberSaveable { mutableStateOf(true) }
+    var opcoesAvancadasAbertas by rememberSaveable { mutableStateOf(false) }
 
     var inicioHoraTexto by rememberSaveable { mutableStateOf("13:00") }
     var fimHoraTexto by rememberSaveable { mutableStateOf("21:00") }
@@ -127,6 +155,16 @@ fun EditorTipoTurnoScreen(
     var inicioHoraTextoInicial by rememberSaveable { mutableStateOf("13:00") }
     var fimHoraTextoInicial by rememberSaveable { mutableStateOf("21:00") }
     var pausaMinTextoInicial by rememberSaveable { mutableStateOf("0") }
+
+    // A sugestão de cor chega depois do primeiro desenho (os tipos vêm da BD): enquanto o
+    // utilizador não escolher uma, a do turno novo acompanha a primeira livre — e a cor inicial
+    // acompanha-a, para que sair do ecrã sem mexer em nada não peça para descartar alterações.
+    LaunchedEffect(primeiraCorLivre, editando) {
+        if (!editando && !corTocada) {
+            cor = primeiraCorLivre
+            corInicial = primeiraCorLivre
+        }
+    }
 
     LaunchedEffect(tipoId, tiposTurno) {
         if (!carregado) {
@@ -190,18 +228,55 @@ fun EditorTipoTurnoScreen(
     val inicioMin = parseHorarioParaMinutos(inicioHoraTexto) ?: 0
     val fimMin = parseHorarioParaMinutos(fimHoraTexto) ?: 0
     val pausaMin = pausaMinTexto.toIntOrNull() ?: 0
+    val horasLegiveis = parseHorarioParaMinutos(inicioHoraTexto) != null &&
+            parseHorarioParaMinutos(fimHoraTexto) != null
 
     val ehTrabalho = categoria == CategoriaTurno.TRABALHO
     val duracaoCalculadaMin = if (ehTrabalho) duracaoMinutos(inicioMin, fimMin, pausaMin) else 0
 
+    // Uma pausa maior do que a presença é um engano de escrita, e o campo vive nas opções
+    // avançadas: o aviso tem de se ver lá dentro, e a secção abre-se sozinha para ele aparecer.
+    val pausaMaiorQueOTurno = ehTrabalho && horasLegiveis &&
+            pausaMaiorDoQueOTrabalho(inicioMin, fimMin, pausaMin)
+
     val nomeValido = nome.trim().isNotEmpty()
-    val abreviaturaValida = abreviatura.trim().isNotEmpty() && abreviatura.trim().length <= 6
-    val horarioValido = !ehTrabalho || (parseHorarioParaMinutos(inicioHoraTexto) != null &&
-            parseHorarioParaMinutos(fimHoraTexto) != null &&
-            inicioMin != fimMin &&
-            duracaoCalculadaMin > 0)
+    val abreviaturaValida = abreviatura.trim().isNotEmpty() &&
+            abreviatura.trim().length <= MAX_ABREVIATURA
+    // Como antes da fase 4: sem horário legível, com início igual ao fim ou com duração zero o
+    // turno de trabalho não se grava (a pausa que engole o turno dá duração 0 e cai aqui também).
+    val horarioValido = !ehTrabalho || (horasLegiveis && inicioMin != fimMin && duracaoCalculadaMin > 0)
 
     val formValido = nomeValido && abreviaturaValida && horarioValido
+
+    // Um erro escondido dentro das opções recolhidas é um ecrã que não grava sem dizer porquê:
+    // a secção abre-se sozinha para ele se ver (a pausa que engole o turno, ou a abreviatura que
+    // ficou por preencher porque o nome só tinha palavras ignoradas).
+    val erroNasOpcoes = pausaMaiorQueOTurno || (nome.isNotEmpty() && !abreviaturaValida)
+
+    LaunchedEffect(erroNasOpcoes) {
+        if (erroNasOpcoes) opcoesAvancadasAbertas = true
+    }
+
+    fun gravar() {
+        turnosViewModel.salvarTipoTurno(
+            TipoTurno(
+                id = tipoId,
+                nome = nome.trim(),
+                abreviatura = abreviatura.trim(),
+                cor = cor,
+                emoji = emoji.trim().ifEmpty { null },
+                inicioMin = if (ehTrabalho) inicioMin else 0,
+                fimMin = if (ehTrabalho) fimMin else 0,
+                pausaMin = if (ehTrabalho) pausaMin else 0,
+                categoria = categoria,
+                ativo = ativo
+            )
+        ) {
+            // As horas do turno mudaram: todos os avisos marcados para ele estão com as horas antigas.
+            AgendadorAvisos.reagendarEmSegundoPlano(context)
+            onVoltar()
+        }
+    }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -211,8 +286,9 @@ fun EditorTipoTurnoScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Editor",
-                        // Fase 18d: 16 sp sem bold — todas as barras da app com o mesmo tamanho visual.
+                        text = if (editando) "Editar turno" else "Novo turno",
+                        // Fase 18d: 16 sp sem bold — todas as barras da app com o mesmo tamanho
+                        // visual.
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Normal,
                         maxLines = 1,
@@ -225,261 +301,555 @@ fun EditorTipoTurnoScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar")
                     }
                 },
-                actions = {
-                    Button(
-                        enabled = formValido,
-                        onClick = {
-                            turnosViewModel.salvarTipoTurno(
-                                TipoTurno(
-                                    id = tipoId,
-                                    nome = nome.trim(),
-                                    abreviatura = abreviatura.trim(),
-                                    cor = cor,
-                                    emoji = emoji.trim().ifEmpty { null },
-                                    inicioMin = if (ehTrabalho) inicioMin else 0,
-                                    fimMin = if (ehTrabalho) fimMin else 0,
-                                    pausaMin = if (ehTrabalho) pausaMin else 0,
-                                    categoria = categoria,
-                                    ativo = ativo
-                                )
-                            ) {
-                                // As horas do turno mudaram: todos os avisos marcados para ele estão
-                                // com as horas antigas.
-                                AgendadorAvisos.reagendarEmSegundoPlano(context)
-                                onVoltar()
-                            }
-                        },
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Text("Guardar")
-                    }
-                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceVariant
                 ),
                 scrollBehavior = scrollBehavior
             )
+        },
+        bottomBar = {
+            BarraGuardarTurno(habilitado = formValido, onGravar = { gravar() })
         }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             OutlinedTextField(
                 value = nome,
-                onValueChange = { nome = it },
-                label = { Text("Nome *") },
+                onValueChange = { novo ->
+                    nome = novo
+                    // A abreviatura acompanha o nome até o utilizador lhe tocar.
+                    if (!abreviaturaTocada) abreviatura = abreviaturaSugerida(novo)
+                },
+                label = { Text("Nome") },
                 singleLine = true,
                 isError = !nomeValido && nome.isNotEmpty(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                OutlinedTextField(
-                    value = abreviatura,
-                    onValueChange = { if (it.length <= 6) abreviatura = it },
-                    label = { Text("Abreviatura (máx 6) *") },
-                    singleLine = true,
-                    isError = !abreviaturaValida && abreviatura.isNotEmpty(),
-                    modifier = Modifier.weight(1f)
-                )
+            if (ehTrabalho) {
+                Secao(titulo = "Horário") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = inicioHoraTexto,
+                            onValueChange = { inicioHoraTexto = it },
+                            label = { Text("Início") },
+                            placeholder = { Text("HH:mm") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
 
-                OutlinedTextField(
-                    value = emoji,
-                    onValueChange = { emoji = it },
-                    label = { Text("Emoji") },
-                    singleLine = true,
-                    modifier = Modifier.width(100.dp)
-                )
+                        OutlinedTextField(
+                            value = fimHoraTexto,
+                            onValueChange = { fimHoraTexto = it },
+                            label = { Text("Fim") },
+                            placeholder = { Text("HH:mm") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    BarraDuracao(minutos = maxOf(0, duracaoCalculadaMin))
+                }
             }
 
-            Text("Categoria", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                CategoriaTurno.entries.chunked(2).forEach { rowList ->
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Secao(titulo = "Cor") {
+                GrelhaDeCores(
+                    corSelecionada = cor,
+                    coresEmUso = coresEmUso.keys,
+                    onEscolher = { escolhida ->
+                        cor = escolhida
+                        corTocada = true
+                    }
+                )
+
+                // O aviso de sempre, agora discreto: não bloqueia nada, só diz que dois turnos vão
+                // ficar com a mesma cor no calendário — que pode ser exatamente o que se quer.
+                coresEmUso[cor]?.let { nomeDoOutroTurno ->
+                    Text(
+                        text = "Esta cor já está a ser usada pelo turno \"$nomeDoOutroTurno\".",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                        color = MaterialTheme.colorScheme.outline
+                    )
+                }
+            }
+
+            CartaoPreVisualizacao(
+                cor = cor,
+                texto = emoji.trim().ifEmpty { abreviatura.trim() }.ifEmpty { "?" }
+            )
+
+            OpcoesAvancadas(
+                aberto = opcoesAvancadasAbertas,
+                onAlternar = { opcoesAvancadasAbertas = !opcoesAvancadasAbertas }
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = abreviatura,
+                        onValueChange = { texto ->
+                            if (texto.length <= MAX_ABREVIATURA) {
+                                abreviatura = texto
+                                // A partir daqui a sugestão do nome cala-se.
+                                abreviaturaTocada = true
+                            }
+                        },
+                        label = { Text("Abreviatura (máx. 6)") },
+                        singleLine = true,
+                        isError = !abreviaturaValida && abreviatura.isNotEmpty(),
+                        supportingText = if (!abreviaturaValida) {
+                            { Text("Obrigatória, até 6 letras.") }
+                        } else {
+                            null
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    OutlinedTextField(
+                        value = emoji,
+                        onValueChange = { emoji = it },
+                        label = { Text("Emoji") },
+                        singleLine = true,
+                        modifier = Modifier.width(104.dp)
+                    )
+                }
+
+                if (ehTrabalho) {
+                    OutlinedTextField(
+                        value = pausaMinTexto,
+                        onValueChange = { pausaMinTexto = it },
+                        label = { Text("Pausa (minutos)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        isError = pausaMaiorQueOTurno,
+                        supportingText = if (pausaMaiorQueOTurno) {
+                            { Text("A pausa é maior do que o tempo de trabalho.") }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        rowList.forEach { cat ->
-                            FilterChip(
-                                selected = categoria == cat,
-                                onClick = { categoria = cat },
-                                label = { Text(cat.nomeFormatado(), softWrap = false, maxLines = 1) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (rowList.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
+                    )
+                }
+
+
+                Text(
+                    text = "Categoria",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CategoriaTurno.entries.chunked(2).forEach { linhaCategorias ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            linhaCategorias.forEach { cat ->
+                                FilterChip(
+                                    selected = categoria == cat,
+                                    onClick = { categoria = cat },
+                                    label = {
+                                        Text(cat.nomeFormatado(), softWrap = false, maxLines = 1)
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (linhaCategorias.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
-            }
 
-            if (ehTrabalho) {
-                Text("Horário", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                        value = inicioHoraTexto,
-                        onValueChange = { inicioHoraTexto = it },
-                        label = { Text("Início (HH:mm)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
+                    Text(
+                        text = "Estado do tipo de turno",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
                     )
-
-                    OutlinedTextField(
-                        value = fimHoraTexto,
-                        onValueChange = { fimHoraTexto = it },
-                        label = { Text("Fim (HH:mm)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                OutlinedTextField(
-                    value = pausaMinTexto,
-                    onValueChange = { pausaMinTexto = it },
-                    label = { Text("Pausa (minutos)") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Surface(
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Duração calculada:")
                         Text(
-                            text = formatarHoraMin(maxOf(0, duracaoCalculadaMin)),
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
+                            text = if (ativo) "Ativo" else "Inativo",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (ativo) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
+                        )
+                        Switch(
+                            checked = ativo,
+                            onCheckedChange = { ativo = it }
                         )
                     }
                 }
             }
 
-            Text("Cor", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            // 12c D — 24 cores em linhas de 8 (a paleta anterior tinha 8 numa única linha).
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                maxItemsInEachRow = 8,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                PALETA_CORES.forEach { corHex ->
-                    val emUso = corHex in coresEmUso
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color(corHex))
-                            .border(
-                                width = if (cor == corHex) 3.dp else 0.dp,
-                                color = if (cor == corHex) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape = CircleShape
-                            )
-                            .clickable { cor = corHex },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (emUso && cor != corHex) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface)
-                            )
-                        }
-                    }
-                }
-            }
-
-            val nomeTurnoComMesmaCor = coresEmUso[cor]
-            if (nomeTurnoComMesmaCor != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Aviso: Esta cor já está a ser utilizada pelo turno '$nomeTurnoComMesmaCor'.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        fontWeight = FontWeight.Medium
-                    )
-                    if (primeiraCorLivre != cor) {
-                        OutlinedButton(
-                            onClick = { cor = primeiraCorLivre },
-                            modifier = Modifier.padding(top = 2.dp)
-                        ) {
-                            Text("Usar cor livre sugerida", style = MaterialTheme.typography.labelSmall)
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Estado do tipo de turno", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (ativo) "Ativo" else "Inativo",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (ativo) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    )
-                    Switch(
-                        checked = ativo,
-                        onCheckedChange = { ativo = it }
-                    )
-                }
-            }
+            // O último pedaço de scroll: o botão fixo não tapa a última linha de conteúdo.
+            Spacer(modifier = Modifier.height(8.dp))
         }
+    }
 
-        if (mostrarDialogoDescartar) {
-            AlertDialog(
-                onDismissRequest = { mostrarDialogoDescartar = false },
-                title = { Text("Descartar alterações?") },
-                text = { Text("Existem alterações não guardadas. Deseja sair sem guardar?") },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            mostrarDialogoDescartar = false
-                            onVoltar()
-                        }
-                    ) {
-                        Text("Descartar", color = MaterialTheme.colorScheme.error)
+
+    if (mostrarDialogoDescartar) {
+        AlertDialog(
+            onDismissRequest = { mostrarDialogoDescartar = false },
+            title = { Text("Descartar alterações?") },
+            text = { Text("Existem alterações não guardadas. Deseja sair sem guardar?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        mostrarDialogoDescartar = false
+                        onVoltar()
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { mostrarDialogoDescartar = false }) {
-                        Text("Continuar a editar")
-                    }
+                ) {
+                    Text("Descartar", color = MaterialTheme.colorScheme.error)
                 }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarDialogoDescartar = false }) {
+                    Text("Continuar a editar")
+                }
+            }
+        )
+    }
+}
+
+/**
+ * Título de secção do formulário ("Horário", "Cor"), com o que vem por baixo.
+ * 14 sp a negrito e a cor de `onSurfaceVariant`, como os títulos de cartão do resto da app.
+ */
+@Composable
+private fun Secao(
+    titulo: String,
+    conteudo: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(
+            text = titulo,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        conteudo()
+    }
+}
+
+/**
+ * A barra só de leitura debaixo das horas: "Duração" à esquerda e o valor em destaque à direita.
+ *
+ * Não é um campo: a duração sai das horas e da pausa, e escrevê-la à mão seria uma terceira
+ * verdade. Fica em `surfaceVariant` com cantos de 12 dp, como a caixa que já existia — mas sem o
+ * "calculada:" no rótulo, que já se percebe.
+ */
+@Composable
+private fun BarraDuracao(minutos: Int) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .defaultMinSize(minHeight = 52.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Duração",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = formatarHoraMin(minutos),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
             )
         }
     }
 }
 
+
+/**
+ * A grelha de cores: as 24 da paleta de [CORES_DO_EDITOR], oito por linha em três linhas, como no
+ * editor estável.
+ *
+ * Duas marcas, e cada uma diz uma coisa: o **contorno** é a cor escolhida para o turno que está a
+ * ser editado; o **pontinho** ao centro é uma cor que outro turno ativo já usa. O próprio turno em
+ * edição nunca leva pontinho — a cor dele é a que está debaixo do contorno. O aviso por escrito
+ * aparece por baixo da grelha, discreto, e não bloqueia: dois turnos da mesma cor é uma escolha
+ * legítima.
+ *
+ * Um turno antigo pode ter uma cor fora das 24 (a paleta foi mudando ao longo das versões). Essa
+ * cor não se perde: aparece como bolinha extra, por baixo da grelha e já escolhida — gravar o turno
+ * sem lhe tocar mantém exatamente a cor que ele tem.
+ */
+@Composable
+private fun GrelhaDeCores(
+    corSelecionada: Long,
+    coresEmUso: Set<Long>,
+    onEscolher: (Long) -> Unit
+) {
+    val paleta = CORES_DO_EDITOR.map { it.hex }
+    val cores = if (corSelecionada in paleta) paleta else paleta + corSelecionada
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        cores.chunked(CORES_POR_LINHA).forEach { linha ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                linha.forEach { hex ->
+                    BolinhaDeCor(
+                        hex = hex,
+                        selecionada = hex == corSelecionada,
+                        comPontinho = mostraPontinho(hex, coresEmUso, corSelecionada),
+                        onEscolher = { onEscolher(hex) },
+                        // A célula leva o peso da linha e 48 dp de altura: a bolinha tem 38 dp, mas
+                        // quem recebe o toque é a célula inteira. Oito por linha é o que a maqueta
+                        // pede; num telemóvel a célula fica mais estreita do que alta, e é a altura
+                        // que garante os 48 dp mínimos do alvo de toque.
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                repeat(CORES_POR_LINHA - linha.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Uma bolinha: 38 dp de cor, o pontinho ao centro quando outro turno usa a cor, e um contorno de
+ * 2 dp (com folga) quando está escolhida.
+ */
+@Composable
+private fun BolinhaDeCor(
+    hex: Long,
+    selecionada: Boolean,
+    comPontinho: Boolean,
+    onEscolher: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val nome = nomeDaCor(hex) ?: "atual do turno"
+
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .semantics {
+                contentDescription = when {
+                    selecionada -> "Cor $nome, escolhida"
+                    comPontinho -> "Cor $nome, já usada por outro turno"
+                    else -> "Cor $nome"
+                }
+            }
+            .clickable(onClick = onEscolher),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .then(
+                    if (selecionada) {
+                        Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                    } else {
+                        Modifier
+                    }
+                )
+                .padding(if (selecionada) 5.dp else 0.dp)
+                .clip(CircleShape)
+                .background(Color(hex)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (comPontinho) {
+                // Da cor da superfície (branco no tema claro): lê-se em qualquer das 24, do quase
+                // preto ao amarelo.
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                )
+            }
+        }
+    }
+}
+
+
+/**
+ * O cartão da pré-visualização: o chip que o calendário desenha — a abreviatura (ou o emoji, quando
+ * o há) sobre a cor do turno, com o canto arredondado — e a legenda que explica o que ali está.
+ */
+@Composable
+private fun CartaoPreVisualizacao(cor: Long, texto: String) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .widthIn(min = 58.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(cor))
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = texto,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = calcularCorTexto(cor),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = "Assim aparece no calendário",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
+ * As opções que quase nunca se mudam — abreviatura, emoji, pausa, categoria e ativo — recolhidas no
+ * fim do formulário (v2.6, fase 4).
+ *
+ * A linha é o cabeçalho e o botão ao mesmo tempo: título, seta (▸ aberta, ▾ fechada) e, por baixo,
+ * a legenda que diz o que lá dentro está — recolhida, "Opções avançadas" sozinha não dizia se valia
+ * a pena abrir. Abre-se sozinha quando uma validação falha lá dentro (ver a pausa maior do que o
+ * turno), porque um erro escondido é um ecrã que não grava sem dizer porquê.
+ */
+@Composable
+private fun OpcoesAvancadas(
+    aberto: Boolean,
+    onAlternar: () -> Unit,
+    conteudo: @Composable ColumnScope.() -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(onClick = onAlternar)
+                .testTag("opcoes-avancadas-turno"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Opções avançadas",
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Abreviatura, emoji, pausa, categoria e ativo",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = MaterialTheme.colorScheme.outline
+                )
+            }
+
+            Icon(
+                imageVector = if (aberto) {
+                    Icons.Default.KeyboardArrowDown
+                } else {
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight
+                },
+                contentDescription = if (aberto) {
+                    "Recolher opções avançadas"
+                } else {
+                    "Abrir opções avançadas"
+                },
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        if (aberto) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                conteudo()
+            }
+        }
+    }
+}
+
+
+/**
+ * O "Guardar turno" fixo em baixo: largura toda, pílula, 56 dp de altura e o texto a negrito, nas
+ * cores `primary` do tema. `Scaffold` reserva-lhe a altura no conteúdo, e o `navigationBarsPadding`
+ * tira-o de cima da barra de gestos.
+ *
+ * Desativado enquanto o formulário não estiver válido, como o "Guardar" da barra do topo era antes
+ * da fase 4 — a diferença é que agora só há um sítio para gravar, e é o que o polegar alcança.
+ */
+@Composable
+private fun BarraGuardarTurno(
+    habilitado: Boolean,
+    onGravar: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
+            Button(
+                onClick = onGravar,
+                enabled = habilitado,
+                shape = CircleShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .testTag("guardar-turno")
+            ) {
+                Text(
+                    text = "Guardar turno",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+/** "HH:mm" → minutos desde a meia-noite; `null` quando o texto não é uma hora válida. */
 private fun parseHorarioParaMinutos(texto: String): Int? {
     val partes = texto.trim().split(":")
     if (partes.size != 2) return null
