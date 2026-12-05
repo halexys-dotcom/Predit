@@ -31,12 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import pt.haconnect.predit.domain.importacao.CODIGO_SEM_HORARIO
 import pt.haconnect.predit.domain.importacao.DestinoCodigo
@@ -66,55 +61,49 @@ private const val ALFA_FUNDO_DO_TIPO = 0.22f
 private val FORMATO_DIA_MES: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM")
 
 /**
- * Uma linha do cartão de ajuda.
+ * Os três passos para obter o ficheiro, pela ordem em que acontecem no telemóvel.
  *
- * [negritos] são os nomes que o utilizador vê no ecrã de origem — "Schedule", "Print", o botão do
- * Predit — que ficam a negrito para se encontrarem de relance; o resto fica no peso normal.
+ * Genéricos de propósito: a app não sabe — nem tem de saber — que app ou portal o utilizador usa
+ * para consultar a escala. O que ela precisa é do ficheiro (o PDF exportado ou a página guardada no
+ * Chrome) e o que os passos fazem é isso mesmo, pedido em três frases.
  */
-private data class LinhaAjuda(val texto: String, val negritos: List<String> = emptyList())
-
-/**
- * Os passos do cartão de ajuda, pela ordem em que acontecem no telemóvel.
- *
- * O caminho normal é o PDF gerado pela própria Planete Pocket; o `.mht` do portal antigo fica na
- * "Alternativa" do fim, porque só serve a quem não conseguir gerar o PDF.
- */
-private val PASSOS_DO_FICHEIRO = listOf(
-    LinhaAjuda(
-        texto = "Abre a Planete Pocket e entra em Schedule (ou Planeamento).",
-        negritos = listOf("Schedule")
-    ),
-    LinhaAjuda(
-        texto = "No fundo da página, em Schedule print, escolhe o mês e o ano e toca em Print.",
-        negritos = listOf("Schedule print", "Print")
-    ),
-    LinhaAjuda(texto = "Guarda o PDF."),
-    LinhaAjuda(
-        texto = "Volta ao Predit, toca em Importar escala em formato PDF e abre o ficheiro na " +
-            "pasta Transferências.",
-        negritos = listOf("Importar escala em formato PDF", "Transferências")
-    )
+val PASSOS_DO_FICHEIRO: List<String> = listOf(
+    "Abre a app ou o portal onde consultas a tua escala.",
+    "Escolhe o mês e exporta ou imprime a escala em PDF. Se for uma página de portal, guarda-a no " +
+        "Chrome (.mht).",
+    "Guarda o ficheiro no telemóvel."
 )
 
-/** A alternativa ao PDF: guardar a página do portal antigo no Chrome e importar o `.mht`. */
-private const val ALTERNATIVA_MHT =
-    "Se não conseguires gerar o PDF, podes guardar a página do portal antigo no Chrome e importar " +
-        "o ficheiro .mht."
-
-/** A linha com o número do passo à frente e os nomes de [LinhaAjuda.negritos] a negrito. */
-private fun LinhaAjuda.comoPasso(numero: Int): AnnotatedString = buildAnnotatedString {
-    val prefixo = "$numero. "
-    append(prefixo)
-    append(texto)
-    negritos.forEach { nome ->
-        var inicio = texto.indexOf(nome)
-        while (inicio >= 0) {
-            addStyle(
-                SpanStyle(fontWeight = FontWeight.Bold),
-                prefixo.length + inicio,
-                prefixo.length + inicio + nome.length
-            )
-            inicio = texto.indexOf(nome, inicio + nome.length)
+/**
+ * Os passos numerados, como o ecrã os mostra.
+ *
+ * Serve os dois sítios onde os passos aparecem: o estado em que ainda não há ficheiro (abertos, é o
+ * que o ecrã pede) e o cartão de ajuda de quem escolheu um ficheiro que não serve (fechado, para não
+ * empurrar a mensagem de erro para fora do ecrã).
+ */
+@Composable
+fun PassosDoFicheiro(
+    modifier: Modifier = Modifier,
+    estilo: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+    cor: Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        PASSOS_DO_FICHEIRO.forEachIndexed { indice, passo ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                Text(
+                    text = "${indice + 1}.",
+                    style = estilo,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(end = 8.dp)
+                )
+                Text(
+                    text = passo,
+                    style = estilo,
+                    color = cor,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
@@ -122,8 +111,9 @@ private fun LinhaAjuda.comoPasso(numero: Int): AnnotatedString = buildAnnotatedS
 /**
  * O cartão "Como obter o ficheiro", fechado por omissão.
  *
- * Fechado porque quem já sabe o caminho não precisa dele em todos os ecrãs; aberto a um toque,
- * porque quem não sabe não tem como adivinhar que o PDF sai do fundo da página da Planete Pocket.
+ * Fechado porque quem já tem o caminho decorado não precisa dele à frente; aberto a um toque, porque
+ * quem escolheu o ficheiro errado não sabe, por si, o que a app quer. Os passos são os mesmos do
+ * estado em que ainda não há ficheiro ([PassosDoFicheiro]) — a ajuda é uma só.
  */
 @Composable
 fun CartaoComoObter(modifier: Modifier = Modifier) {
@@ -147,34 +137,10 @@ fun CartaoComoObter(modifier: Modifier = Modifier) {
             }
 
             if (aberto) {
-                Column(
+                PassosDoFicheiro(
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    PASSOS_DO_FICHEIRO.forEachIndexed { indice, linha ->
-                        Text(
-                            text = linha.comoPasso(indice + 1),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Text(
-                        text = buildAnnotatedString {
-                            withStyle(
-                                SpanStyle(
-                                    fontWeight = FontWeight.Bold,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            ) {
-                                append("Alternativa: ")
-                            }
-                            append(ALTERNATIVA_MHT)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                    estilo = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }
@@ -388,7 +354,7 @@ private fun LinhaDiaRevisao(
                 )
                 Text(
                     text = (if (linha.diferenca) "≠ " else "") +
-                        "Escala previa: ${linha.previsao.descricao}",
+                        "Escala prévia: ${linha.previsao.descricao}",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = if (linha.diferenca) FontWeight.Bold else FontWeight.Normal,
                     color = if (linha.diferenca) {

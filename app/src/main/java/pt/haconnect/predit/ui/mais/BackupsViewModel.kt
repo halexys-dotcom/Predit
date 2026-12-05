@@ -55,7 +55,7 @@ class BackupsViewModel(private val backupManager: BackupManager) : ViewModel() {
                     aProcessar = false,
                     mensagem = resultado.fold(
                         onSuccess = { "Backup guardado no destino escolhido." },
-                        onFailure = { e -> "Nao consegui guardar: ${e.message}" }
+                        onFailure = { e -> "Não consegui guardar: ${e.message}" }
                     )
                 )
             }
@@ -77,7 +77,7 @@ class BackupsViewModel(private val backupManager: BackupManager) : ViewModel() {
                 },
                 onFailure = { e ->
                     _estado.update {
-                        it.copy(aProcessar = false, mensagem = "Nao consegui restaurar: ${e.message}")
+                        it.copy(aProcessar = false, mensagem = "Não consegui restaurar: ${e.message}")
                     }
                 }
             )

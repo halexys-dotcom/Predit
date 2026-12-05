@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import pt.haconnect.predit.PreditApplication
+import pt.haconnect.predit.data.repository.ContratoRepository
 import pt.haconnect.predit.data.repository.RotacaoRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.duracaoMinutos
@@ -55,7 +56,20 @@ fun TurnosScreen(
 
     val mapaTipos = remember(tiposTurno) { tiposTurno.associateBy { it.id } }
 
+    // v2.6 (fase 4) — o separador "Rotações" depende do modo de escala do contrato.
+    val contratoRepository = remember { ContratoRepository(db.contratoDao()) }
+    val contrato by contratoRepository.observar().collectAsState(initial = null)
+
     var abaSelecionada by remember { mutableIntStateOf(0) }
+
+    val mostrarRotacoes = mostrarSeparadorRotacoes(
+        tipoEscala = contrato?.tipoEscala,
+        temRotacoes = rotacoesDetalhadas.isNotEmpty()
+    )
+
+    // Com o separador escondido não se pode ficar no separador que já não existe: quem estava nas
+    // rotações quando o modo mudou vê os turnos, e não um ecrã vazio.
+    val aba = if (mostrarRotacoes) abaSelecionada else 0
 
     // 12c C.1/C.2 — long press num tipo de turno abre o dialogo remover / desativar.
     var tipoParaAcao by remember { mutableStateOf<TipoTurno?>(null) }
@@ -74,24 +88,26 @@ fun TurnosScreen(
                 modifier = Modifier.statusBarsPadding()
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
-                TabRow(selectedTabIndex = abaSelecionada) {
+                TabRow(selectedTabIndex = aba) {
                     Tab(
-                        selected = abaSelecionada == 0,
+                        selected = aba == 0,
                         onClick = { abaSelecionada = 0 },
                         text = { Text("Turnos") }
                     )
-                    Tab(
-                        selected = abaSelecionada == 1,
-                        onClick = { abaSelecionada = 1 },
-                        text = { Text("Rotações") }
-                    )
+                    if (mostrarRotacoes) {
+                        Tab(
+                            selected = aba == 1,
+                            onClick = { abaSelecionada = 1 },
+                            text = { Text("Rotações") }
+                        )
+                    }
                 }
             }
         },
         floatingActionButton = {
             FloatingActionButton(
                 onClick = {
-                    if (abaSelecionada == 0) {
+                    if (aba == 0) {
                         onNavegarParaEditorTipoTurno(null)
                     } else {
                         onNavegarParaEditorRotacao(null)
@@ -102,7 +118,7 @@ fun TurnosScreen(
             ) {
                 Icon(
                     imageVector = Icons.Default.Add,
-                    contentDescription = if (abaSelecionada == 0) "Adicionar tipo de turno" else "Adicionar rotação"
+                    contentDescription = if (aba == 0) "Adicionar tipo de turno" else "Adicionar rotação"
                 )
             }
         }
@@ -112,7 +128,7 @@ fun TurnosScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            if (abaSelecionada == 0) {
+            if (aba == 0) {
                 if (tiposTurno.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxSize(),

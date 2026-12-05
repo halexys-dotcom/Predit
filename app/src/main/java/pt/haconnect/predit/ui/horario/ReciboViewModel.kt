@@ -130,7 +130,9 @@ private const val CODIGO_AUSENCIAS = "ATRASO"
  *   só faziam crescer a lista.
  * - Rubricas de feriado ([CODIGOS_FERIADO]) só aparecem nos meses com feriado ([temFeriado], ver
  *   [temFeriadoNoMes]), a zero ou não: é o que o utilizador pediu para limpar o ecrã.
- * - O subsídio de Natal (v2.1.1) só aparece em dezembro ([mostrarNatal]).
+ * - O subsídio de Natal (v2.1.1) só aparece em dezembro ([mostrarNatal]) — e, desde 2026-12-05, só
+ *   enquanto houver algo a receber: pago o Natal em novembro (a antecipação de 2026), o subsídio
+ *   está liquidado e a linha não se desenha ([mostrarSubsidioNatal]).
  * - O subsídio de férias (v2.1.1) só aparece quando há férias no mês ou no seguinte
  *   ([mostrarFerias], ver [temFeriasNoMesOuSeguinte]) — e, desde 2026-11-21, só enquanto houver
  *   algo a receber: o subsídio é um valor fixo anual e, pago em julho ou em duodécimos, não deixa
@@ -174,7 +176,7 @@ internal fun linhasVisiveis(
         linha.codigo in CODIGOS_OUTROS -> false
         // 3. Feriados: só nos meses com feriado.
         linha.codigo in CODIGOS_FERIADO -> temFeriado
-        // 4. Natal: só em dezembro.
+        // 4. Natal: só em dezembro — e, desde 2026-12-05, só com algo a receber (ver mostrarNatal).
         linha.codigo == CODIGO_SUBSIDIO_NATAL -> mostrarNatal
         // 5. Férias: só com férias no mês ou no seguinte — e com algo a receber (ver mostrarFerias).
         linha.codigo == CODIGO_SUBSIDIO_FERIAS -> mostrarFerias
@@ -226,6 +228,42 @@ internal fun mostrarSubsidioFerias(
 }
 
 /**
+ * A linha do subsídio de Natal desenha-se neste mês? (2026-12-05)
+ *
+ * Mesma mecânica da linha das férias ([mostrarSubsidioFerias]), com o limiar do Natal: paga-se uma
+ * vez por ano e o subsídio considera-se liquidado quando o que já foi pago cobre o **direito do
+ * ano** ([pt.haconnect.predit.domain.calc.subsidioNatalLiquidado]). O caso que a trouxe: o Natal de
+ * 2026 foi pago em **novembro** (758,65 €, a antecipação do Despacho n.º 12523-A/2026) e em
+ * dezembro a app voltava a estimar 689,02 €, inflacionando a linha, a SS e o IRS autónomo do mês.
+ *  - o recibo deste mês traz o Natal (PDF, gravado ou escrito à mão) → **mostra-se sempre**, com o
+ *    valor do recibo, seja qual for a regra;
+ *  - nada pago no ano → mostra-se em dezembro, a zero ou não, como antes desta regra;
+ *  - já houve pagamento → só se ainda houver algo a receber. O estimador desconta o já pago ao
+ *    direito e, quando o cobre, devolve 0,00 ([pt.haconnect.predit.domain.calc.natalEmFalta]) e a
+ *    linha esconde-se; abaixo do direito — duodécimos, meia prestação — mostra o remanescente;
+ *  - fora de dezembro → não se desenha (é a regra de sempre: o Natal é de dezembro). A rede de
+ *    segurança de [linhasVisiveis] continua a mostrá-lo quando o recibo lhe dá valor — novembro de
+ *    2026 e a antecipação.
+ *
+ * É a estimativa que decide, e não uma segunda conta do direito aqui: o número que o ecrã desenha é
+ * o do motor, e duplicar a conta daria duas verdades — a mesma escolha de [mostrarSubsidioFerias].
+ *
+ * Função pura para o teste poder fixar a regra sem base de dados nem repositórios — como
+ * [linhasVisiveis].
+ */
+internal fun mostrarSubsidioNatal(
+    ehDezembro: Boolean,
+    natalMil: Long,
+    natalJaPagoMil: Long,
+    natalEstimadoMil: Long
+): Boolean {
+    if (!ehDezembro) return false
+    if (natalMil != 0L) return true
+    if (natalJaPagoMil == 0L) return true
+    return natalEstimadoMil != 0L
+}
+
+/**
  * O subsídio de férias do ano já pago **antes** do mês visível, em 1/10000 €.
  *
  * O subsídio paga-se uma vez por ano, mas não sempre de uma vez: há empresas que o pagam em duas
@@ -244,9 +282,31 @@ internal fun mostrarSubsidioFerias(
  * que o subsídio de 2026 conte para o de 2027.
  *
  * Função pura para o teste poder fixar a regra sem base de dados nem repositórios — como
- * [linhasVisiveis].
+ * [linhasVisiveis]. Desde 2026-12-05 a soma é a de [totalJaPagoNoAno], a mesma leitura que o Natal
+ * usa (`ContextoEstimativa.natalJaPagoMil`); o nome fica, porque é o das férias no estimador.
  */
 internal fun totalFeriasJaPagas(
+    linhasDoAno: List<ReciboLinha>,
+    rubricaId: Long?,
+    anoMes: YearMonth
+): Long = totalJaPagoNoAno(linhasDoAno, rubricaId, anoMes)
+
+/**
+ * O `valorReal` de uma rubrica dos **meses anteriores do mesmo ano civil**, em 1/10000 € — o que já
+ * foi pago no ano do subsídio que se está a ver.
+ *
+ * 2026-12-05: é a leitura que as férias usam desde 2026-11-21 ([totalFeriasJaPagas]) e que o Natal
+ * passou a usar ([ContextoEstimativa.natalJaPagoMil]): o Natal de 2026 foi pago em novembro e em
+ * dezembro deixa de se estimar. Cada subsídio passa a rubrica que lhe pertence — a mesma conta, o
+ * mesmo filtro de ano e de meses.
+ *
+ * Olha para o que está **gravado**, não para o ecrã: [ReciboLinha.reciboMesId] é "aaaa-mm", logo a
+ * comparação de texto é a cronológica. Fica de fora o próprio mês visível — um valor que o recibo
+ * deste mês traga prevalece no estimador —, os meses seguintes e os de outro ano. A soma é simples
+ * (um estorno gravado a negativo desconta ao que foi pago, que é a verdade): o `coerceAtLeast(0)`
+ * fica no estimador.
+ */
+internal fun totalJaPagoNoAno(
     linhasDoAno: List<ReciboLinha>,
     rubricaId: Long?,
     anoMes: YearMonth
@@ -425,6 +485,18 @@ data class ReciboUiState(
     val liquidoReal: Long = 0L,
     val guardado: Boolean = false,
     val temAlteracoes: Boolean = false,
+    /**
+     * v2.6 (fase 3, ronda 3): o utilizador já introduziu algum valor **real** neste mês — escreveu-o
+     * à mão ou importou-o do PDF.
+     *
+     * Falso enquanto o real que se vê nas linhas é apenas o preenchimento por omissão com o
+     * estimado ([linhaConferencia]): num mês sem recibo gravado é isso que acontece em todas as
+     * linhas, e o cartão lia esse valor como conferência feita — Dezembro de 2026 mostrava o
+     * líquido real igual ao estimado. Não se usa [temAlteracoes] porque ele também fica verdadeiro
+     * quando só o cabeçalho muda (nota, data de fecho, IRS retido), e uma nota escrita não é um
+     * valor real conferido. Quem decide o cartão é [mostrarLiquidoReal].
+     */
+    val realIntroduzido: Boolean = false,
     val mensagemErro: String? = null,
     /** O catálogo/parâmetros ainda não chegaram: o ecrã mostra "a carregar", não uma lista vazia. */
     val carregando: Boolean = false,
@@ -701,7 +773,18 @@ class ReciboViewModel(
         //   agosto, o mês em que as goza. Se o recibo trouxer o subsídio num mês sem férias
         //   marcadas (pagamento antecipado), a rede de segurança de [linhasVisiveis] mostra a linha
         //   assim que ela tenha valor — é o mesmo critério do Natal em novembro de 2026.
-        val mostrarNatal = fontes.cabecalho.anoMes.monthValue == MES_DO_SUBSIDIO_NATAL
+        // 2026-12-05: o Natal já pago no ano lê-se como o das férias — a soma do NATAL gravado nos
+        // meses anteriores deste ano ([totalJaPagoNoAno]). Em dezembro o motor desconta-o ao direito
+        // e, quando o cobre, o subsídio está liquidado e a linha não se desenha
+        // ([mostrarSubsidioNatal], decidido depois da estimativa). O valor do próprio mês, se o
+        // recibo o trouxer, prevalece e escreve-se na mesma (ContextoEstimativa.natalMil).
+        val rubricaNatalId = fontes.catalogo.rubricas
+            .firstOrNull { it.codigo == CODIGO_SUBSIDIO_NATAL }?.id
+        val natalJaPagasMil = totalJaPagoNoAno(
+            linhasDoAno = linhasDoAno,
+            rubricaId = rubricaNatalId,
+            anoMes = fontes.cabecalho.anoMes
+        )
         // 2026-11-21: o subsídio de férias é um valor fixo anual — paga-se todo de uma vez ou em
         // duas metades (50 % + 50 %), e há empresas que o dão em duodécimos. A soma do FERIAS
         // gravado nos meses anteriores deste ano diz o que já foi liquidado e o estimador devolve o
@@ -810,6 +893,7 @@ class ReciboViewModel(
                     desfasamentoPagamentoVariaveis = desfasamento,
                     complementoBaixaMil = complementoBaixaMil,
                     natalMil = natalMil,
+                    natalJaPagoMil = natalJaPagasMil,
                     feriasMil = feriasMil,
                     feriasJaPagoMil = feriasJaPagasMil,
                     dataAdmissao = dataAdmissao
@@ -854,6 +938,19 @@ class ReciboViewModel(
             feriasJaPagasMil = feriasJaPagasMil,
             feriasEstimadaMil = feriasEstimadaMil
         )
+        // 2026-12-05: o Natal desenha-se em dezembro — e, se o subsídio do ano já foi pago nos meses
+        // anteriores (o Natal de 2026 veio em novembro), só quando ainda há algo a receber ou quando
+        // o recibo deste mês o traz ([mostrarSubsidioNatal]). Um Natal liquidado não deixa uma linha
+        // a 0,00 no ecrã; o de novembro, que tem valor, continua a aparecer pela rede de segurança.
+        val natalEstimadoMil = rubricaNatalId
+            ?.let { id -> estimadasPorId[id]?.valorMil }
+            ?: 0L
+        val mostrarNatal = mostrarSubsidioNatal(
+            ehDezembro = fontes.cabecalho.anoMes.monthValue == MES_DO_SUBSIDIO_NATAL,
+            natalMil = natalMil,
+            natalJaPagoMil = natalJaPagasMil,
+            natalEstimadoMil = natalEstimadoMil
+        )
 
         val linhas = fontes.catalogo.rubricas.sortedBy { it.ordem }.map { rubrica ->
             val edicao = edicoesDoMes[rubrica.id]
@@ -868,6 +965,15 @@ class ReciboViewModel(
 
         val abonosReal = linhas.filter { it.natureza == NaturezaRubrica.ABONO }.sumOf { it.valorReal }
         val descontosReal = linhas.filter { it.natureza == NaturezaRubrica.DESCONTO }.sumOf { it.valorReal }
+        // v2.6 (fase 3, ronda 3): o que distingue "real preenchido por omissão com o estimado" de
+        // "real escrito pelo utilizador ou importado do PDF" é a existência de uma edição com valor
+        // legível neste mês. `_edicoes` só ganha entradas em dois sítios — [atualizarValorReal], que
+        // é o utilizador a escrever num campo, e [aplicarReciboImportado], que é o PDF a escrever
+        // todas as rubricas — e o "Guardar" limpa-as (o que está gravado passa a ser a referência).
+        // O preenchimento por omissão de [linhaConferencia] nunca lá passa, e é essa a diferença.
+        // Texto inválido (`valor == null`, um campo com lixo) não conta: não há valor real a somar e
+        // a linha cai para o estimado, como antes.
+        val realIntroduzido = edicoesDoMes.values.any { it.valor != null }
         val temAlteracoesLinhas = linhas.any { linha ->
             val guardada = guardadasPorId[linha.rubricaId]
             if (guardada != null) linha.valorReal != guardada.valorReal
@@ -901,6 +1007,7 @@ class ReciboViewModel(
             liquidoReal = abonosReal - descontosReal,
             guardado = mesGuardado != null,
             temAlteracoes = temAlteracoes,
+            realIntroduzido = realIntroduzido,
             mensagemErro = fontes.cabecalho.mensagemErro,
             dataFechoTexto = textoDataFecho(fontes, mesGuardado),
             irsRetidoAnoTexto = textoIrsRetido(fontes, mesGuardado),

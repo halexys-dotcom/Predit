@@ -20,7 +20,10 @@ fun TextoSemQuebra(
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
     fontWeight: FontWeight? = null,
-    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+    // O centro é o que os chips e os selos querem. As linhas do menu Mais (fase 8A) leem-se da
+    // esquerda, por isso pedem `Start` sem ter de reescrever o `Text` à mão.
+    textAlign: TextAlign = TextAlign.Center
 ) {
     Text(
         text = texto,
@@ -28,7 +31,7 @@ fun TextoSemQuebra(
         color = color,
         fontWeight = fontWeight,
         style = style.copy(
-            textAlign = TextAlign.Center,
+            textAlign = textAlign,
             platformStyle = PlatformTextStyle(includeFontPadding = false)
         ),
         maxLines = 1,

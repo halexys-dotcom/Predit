@@ -1,7 +1,7 @@
 {
-  "versionCode": 35,
-  "versionName": "2.5.1",
+  "versionCode": 36,
+  "versionName": "2.6.0",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.5.1/app-github-release.apk",
-  "changelog": "Leitura corrigida dos turnos do portal no ficheiro .mht: o horário repetido entre parênteses deixou de ser confundido com um código de ausência. O cartão de ajuda da importação explica agora os passos para gerar o PDF na Planete Pocket em Schedule print, com a página guardada no Chrome como alternativa."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.6.0/app-github-release.apk",
+  "changelog": "Interface mais simples: menu Mais reorganizado com secções e ícones, simulador de IRS e conferência do recibo mais claros, editor de turnos mais simples e marcação de férias e baixas diretamente no calendário, com seleção de vários dias, hora de entrada em cada dia e desfazer. Corrigido o subsídio de Natal: quando já foi pago num mês anterior, deixa de ser estimado outra vez em dezembro."
 }

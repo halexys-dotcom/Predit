@@ -7,7 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -34,21 +33,15 @@ import java.time.format.TextStyle
 import java.util.Locale
 
 /**
- * A legenda do PDF.
- *
- * O botão diz o que se vai buscar, não como: "PDF" e "escala" são as duas palavras que o utilizador
- * reconhece. A limitação real — só os planeamentos antigos, e só os que tenham camada de texto —
- * continua a valer, mas vive neste comentário e nas mensagens de erro do leitor; no botão empurrava
- * a frase para três linhas num telemóvel e lia-se como um aviso em vez de um botão.
- */
-private const val LEGENDA_PDF = "Importar escala em formato PDF"
-
-/**
  * A importação da escala — a página do portal (`.mht`) e os PDFs antigos.
  *
  * A página do portal é o caminho principal: é o que a empresa publica e o que se obtém no telemóvel
  * em dois toques, sem OCR e sem adivinhar glifos. O PDF fica para os planeamentos antigos, e só
  * para os que tenham camada de texto.
+ *
+ * Há **um** seletor de ficheiros: o utilizador não tem de saber em que formato guardou a escala — o
+ * tipo decide-se pelos primeiros bytes ([pt.haconnect.predit.domain.importacao.detetarTipoFicheiro])
+ * e cada caminho segue o leitor de sempre.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,20 +68,18 @@ fun ImportacaoScreen(
 
     val uiState by viewModel.uiState.collectAsState()
 
-    // O `.mht` não se filtra por MIME: cada gestor de ficheiros do telemóvel identifica-o à sua
-    // maneira (`multipart/related`, `message/rfc822`, `application/x-mimearchive`, ou nada), e um
-    // filtro deixava o ficheiro invisível no seletor. Quem valida o ficheiro é o LeitorMhtml.
-    val paginaLauncher = rememberLauncherForActivityResult(
+    // Um seletor só, com `*/*`: o `.mht` não se filtra por MIME — cada gestor de ficheiros do
+    // telemóvel identifica-o à sua maneira (`multipart/related`, `message/rfc822`,
+    // `application/x-mimearchive`, ou nada) e um filtro deixava o ficheiro invisível no seletor. O
+    // tipo decide-se depois, pelos primeiros bytes, dentro do ViewModel; quem valida o conteúdo é o
+    // LeitorMhtml.
+    val seletorLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) viewModel.selecionarPortal(uri)
+        if (uri != null) viewModel.escolherFicheiro(uri)
     }
 
-    val pdfLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) viewModel.selecionarPdf(uri)
-    }
+    val escolherFicheiro = { seletorLauncher.launch(arrayOf("*/*")) }
 
     val formatterData = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy") }
 
@@ -107,6 +98,15 @@ fun ImportacaoScreen(
         else -> "Importar ${uiState.numDiasMarcados} dias"
     }
 
+    // "Já há um ficheiro no ecrã" — a carregar, em revisão ou em plano. O que o ecrã pede muda por
+    // completo: antes de haver ficheiro são os três passos e o botão "Escolher ficheiro"; depois há
+    // um ficheiro para trocar e um fluxo para cancelar ou confirmar.
+    //
+    // O erro não conta como ficheiro: um ficheiro que não serve deixa o ecrã sem nada para importar,
+    // e "Importar 0 dias" desativado não é uma informação — é um botão morto. O erro volta a pedir o
+    // ficheiro, com a mesma barra do ecrã inicial.
+    val temFicheiro = uiState.aCarregar || uiState.nomeFicheiro != null
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -117,7 +117,7 @@ fun ImportacaoScreen(
                 // (sem isto o título herdava o default do Material, 22 sp).
                 title = {
                     Text(
-                        text = "Importar Horário",
+                        text = "Importar escala",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Normal
                     )
@@ -132,32 +132,83 @@ fun ImportacaoScreen(
         },
         // Os botões vivem no `bottomBar` e não no fim do conteúdo: os avisos do parser podem ser
         // muitos, e dentro do conteúdo eles empurravam o "Importar" para fora do ecrã — o botão
-        // que fecha o fluxo ficava inalcançável exactamente quando era mais preciso.
+        // que fecha o fluxo ficava inalcançável exactamente quando era mais preciso. Sem ficheiro
+        // ainda, a barra é o pedido do ecrã: a pergunta, o botão largo e o que ele aceita.
         bottomBar = {
             Surface(
                 tonalElevation = 8.dp,
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier
-                        .padding(16.dp)
-                        .fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onVoltar,
-                        modifier = Modifier.weight(1f)
+                if (temFicheiro) {
+                    // O peso desigual é o que se lê no mockup: "Importar" é a acção (1.4) e
+                    // "Cancelar" a saída (0.8). O texto do botão da acção não quebra nunca — com a
+                    // letra do Android em "Maior", "Importar 31 dias" numa linha só precisa da
+                    // largura que o peso lhe dá.
+                    Row(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Cancelar")
-                    }
+                        OutlinedButton(
+                            onClick = onVoltar,
+                            modifier = Modifier
+                                .weight(0.8f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            TextoSemQuebra(
+                                texto = "Cancelar",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
 
-                    Button(
-                        enabled = podeImportar,
-                        onClick = { viewModel.importar { onVoltar() } },
-                        modifier = Modifier.weight(1f)
+                        Button(
+                            enabled = podeImportar,
+                            onClick = { viewModel.importar { onVoltar() } },
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .heightIn(min = 48.dp)
+                        ) {
+                            TextoSemQuebra(
+                                texto = textoBotaoImportar,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                } else {
+                    // O botão fica numa linha só (é o que se toca); quem quebra, se faltar espaço, é
+                    // a legenda por baixo. Com o tamanho de letra do Android em "Maior" é a legenda
+                    // que muda de linha — o botão nunca transborda.
+                    Column(
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(textoBotaoImportar)
+                        Text(
+                            text = "Já guardaste o ficheiro?",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Button(
+                            onClick = escolherFicheiro,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            TextoSemQuebra(
+                                texto = "Escolher ficheiro",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+
+                        Text(
+                            text = "Aceita PDF e página do portal (.mht)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -178,37 +229,34 @@ fun ImportacaoScreen(
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Button(
-                    onClick = { paginaLauncher.launch(arrayOf("*/*")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
+                if (temFicheiro) {
+                    // Uma linha discreta só com o que muda: o nome do ficheiro já está no cartão da
+                    // revisão, aqui só há a porta para o trocar. (No plano dos PDFs antigos o nome
+                    // não aparece em lado nenhum — é o caminho de exceção e fica como estava.)
+                    TextButton(
+                        onClick = escolherFicheiro,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        TextoSemQuebra(
+                            texto = "Trocar ficheiro",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                } else if (uiState.erro == null) {
+                    // Sem ficheiro e sem erro: o pedido do ecrã. Com erro, o conteúdo é a mensagem e
+                    // o cartão da ajuda — os três passos já lá estão, não se repetem aqui.
                     Text(
-                        if (ehPortal && uiState.nomeFicheiro != null) {
-                            "Trocar página (${uiState.nomeFicheiro})"
-                        } else {
-                            "Importar escala do portal"
-                        }
+                        text = "Traz a tua escala do mês",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-
-                OutlinedButton(
-                    // Só o PDF exportado pelo planeador: é o único ficheiro com as horas em texto
-                    // exacto (glifos, sem adivinhar nada).
-                    onClick = { pdfLauncher.launch(arrayOf("application/pdf")) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Text(
-                        if (!ehPortal && uiState.nomeFicheiro != null) {
-                            "Trocar PDF (${uiState.nomeFicheiro})"
-                        } else {
-                            LEGENDA_PDF
-                        }
+                        text = "Faz isto uma vez por mês, em 3 passos.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    PassosDoFicheiro()
                 }
-
-                CartaoComoObter()
 
                 when {
                     uiState.aCarregar -> Box(
@@ -220,16 +268,23 @@ fun ImportacaoScreen(
                         CircularProgressIndicator()
                     }
 
-                    uiState.erro != null -> Surface(
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth()
+                    // A mensagem do leitor e, por baixo, os passos para quem falhou: quem escolheu a
+                    // fotografia em vez da escala precisa da ajuda aqui, não num canto do ecrã.
+                    uiState.erro != null -> Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = uiState.erro!!,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = uiState.erro!!,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                        CartaoComoObter()
                     }
 
                     ehPortal && uiState.revisao.isNotEmpty() -> RevisaoPortalSecao(
@@ -261,29 +316,9 @@ fun ImportacaoScreen(
                         plano = plano,
                         tiposTurno = uiState.tiposTurno,
                         avisosSubstituicao = uiState.avisosSubstituicao,
-                        formatterData = formatterData
+                        formatterData = formatterData,
+                        nomeFicheiro = uiState.nomeFicheiro
                     )
-
-                    // Sem ficheiro carregado: o PDF da Planete Pocket é o caminho que se anuncia
-                    // primeiro, e a página do portal guardada no Chrome aparece como alternativa —
-                    // é a ordem do cartão "Como obter o ficheiro" logo acima.
-                    else -> Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    ) {
-                        Text(
-                            text = "Toca em Importar escala em formato PDF e abre o PDF que a " +
-                                "Planete Pocket gera em Schedule print.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                        Text(
-                            text = "Se só tiveres a página do portal guardada no Chrome, toca em " +
-                                "Importar escala do portal e escolhe o ficheiro (.mht).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.outline
-                        )
-                    }
                 }
             }
         }
@@ -334,16 +369,21 @@ private fun DialogoSubstituirManuais(
 }
 
 /**
- * O plano de um PDF antigo, como sempre foi mostrado: o mês, o contrato, os dias com turno e o
- * total. Este caminho não tem revisão — o PDF é lido tal e qual —, mas mantém os avisos do parser e
- * o aviso dos dias do utilizador que vão ser preservados.
+ * O plano de um PDF antigo, como sempre foi mostrado: o ficheiro, o mês, o contrato, os dias com
+ * turno e o total. Este caminho não tem revisão — o PDF é lido tal e qual —, mas mantém os avisos do
+ * parser e o aviso dos dias do utilizador que vão ser preservados.
+ *
+ * O nome do ficheiro entra no cabeçalho como na revisão: fora dele não aparece em lado nenhum, e
+ * desde que o botão do topo passou a dizer só "Trocar ficheiro" esta é a única forma de saber o que
+ * está a ser importado.
  */
 @Composable
 private fun PlanoPdfSecao(
     plano: PlanoImportado,
     tiposTurno: List<TipoTurno>,
     avisosSubstituicao: List<SubstituicaoAviso>,
-    formatterData: DateTimeFormatter
+    formatterData: DateTimeFormatter,
+    nomeFicheiro: String?
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // Cabeçalho do Plano
@@ -371,9 +411,14 @@ private fun PlanoPdfSecao(
                 } else "Sem contrato especificado"
 
                 TextoSemQuebra(
-                    texto = "$mesAnoStr · $contratoStr",
+                    texto = nomeFicheiro ?: "PDF",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                TextoSemQuebra(
+                    texto = "$mesAnoStr · $contratoStr",
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
                 Text(

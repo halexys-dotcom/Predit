@@ -54,7 +54,7 @@ fun AusenciasScreen(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Ausências Registadas") }
+                title = { Text("Ausências") }
             )
         },
         floatingActionButton = {

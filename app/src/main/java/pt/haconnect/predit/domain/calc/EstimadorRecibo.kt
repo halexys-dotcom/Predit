@@ -98,7 +98,8 @@ data class ContextoEstimativa(
      * Subsídio de Natal pago no mês, em 1/10000 €. **O valor do recibo prevalece**: quando vem
      * preenchido (importado do PDF ou editado) é esse que é tributado e comparado. Sem valor — 0,
      * o omisso — o motor estima-o em dezembro pelo tempo de serviço do ano: vencimento base, data
-     * de admissão e dias de baixa (ver [calcularSubsidioProporcional]). A partir do Despacho
+     * de admissão e dias de baixa (ver [calcularSubsidioProporcional]), descontando o que já foi
+     * pago no ano ([natalJaPagoMil], 2026-12-05). A partir do Despacho
      * n.º 12523-A/2026 tem retenção autónoma — ver [estimarRecibo]: o IRS é calculado sobre este
      * valor (e não sobre a base mensal), somado ao D02 e reduzido a 50 % quando o pagamento cai em
      * novembro de 2026 no Continente. Entra na base de SS segundo o catálogo.
@@ -125,6 +126,26 @@ data class ContextoEstimativa(
      * deste mês prevalece sempre e não é tocado por esta conta ([feriasMil]).
      */
     val feriasJaPagoMil: Long = 0L,
+    /**
+     * O subsídio de Natal deste ano civil **já pago** nos meses anteriores, em 1/10000 € — a soma
+     * do `valorReal` da rubrica NATAL desses meses (ver `totalJaPagoNoAno` no `ReciboViewModel`, a
+     * mesma leitura que [feriasJaPagoMil] usa).
+     *
+     * 2026-12-05: em 2026 o Natal foi pago em novembro (758,65 €, a antecipação do Despacho
+     * n.º 12523-A/2026, gravada no recibo desse mês) e em dezembro a app voltava a estimá-lo pelo
+     * direito do ano, como se nada tivesse sido pago. Em dezembro, sem valor do recibo
+     * ([natalMil] a 0), o que se estima é o que **falta receber**:
+     * `direito do ano − natalJaPagoMil`, nunca abaixo de zero ([natalEmFalta]). Se o já pago cobre
+     * o direito, o subsídio está liquidado ([subsidioNatalLiquidado]) e o estimado fica a 0,00 — e
+     * um Natal a zero não paga SS nem tem retenção autónoma (não é preciso mexer nessas contas).
+     * O valor do recibo deste mês prevalece sempre e não é tocado por esta conta ([natalMil]).
+     *
+     * Pode chegar **negativo**: a soma do que está gravado nos meses anteriores não tem limite e um
+     * estorno lançado a negativo desconta. O motor trata-o como zero
+     * (`coerceAtLeast(0)` na conta do Natal) — um estorno não liquida o subsídio nem o aumenta: o
+     * que falta receber é o direito do ano, nunca `direito + |estorno|` (2026-12-05).
+     */
+    val natalJaPagoMil: Long = 0L,
     /**
      * Data de admissão, para o proporcional dos subsídios (ver [calcularSubsidioProporcional]).
      * `null` quando não se conhece: nesse caso não se estima subsídio nenhum (ficam a 0) — melhor
@@ -170,7 +191,8 @@ private const val CODIGO_COMPLEMENTO_BAIXA = "COMP_BAIXA"
 /**
  * Subsídio de Natal. Estimado em dezembro (ou espelhado do recibo, que prevalece), com retenção
  * própria desde o Despacho n.º 12523-A/2026. O valor de [ContextoEstimativa.natalMil] — ou, sem
- * ele, o proporcional calculado por `calcularSubsidioProporcional` — é tributado de forma
+ * ele, o que falta do proporcional calculado por `calcularSubsidioProporcional` depois de descontar
+ * o já pago no ano ([ContextoEstimativa.natalJaPagoMil], 2026-12-05) — é tributado de forma
  * AUTÓNOMA (ver [estimarRecibo]): entra na base de SS como os outros abonos, mas não na base de
  * IRS mensal — o IRS do Natal é calculado à parte, sobre o próprio subsídio, e somado ao D02.
  */
@@ -187,7 +209,9 @@ private const val CODIGO_SUBSIDIO_FERIAS = "FERIAS"
 /**
  * Mês em que o subsídio de Natal é estimado: dezembro, o mês em que se paga. A antecipação de
  * novembro de 2026 (Despacho n.º 12523-A/2026) chega pelo valor do recibo — [ContextoEstimativa
- * .natalMil] —, que prevalece sobre a estimativa.
+ * .natalMil] —, que prevalece sobre a estimativa. Pago o Natal em novembro, dezembro deixa de o
+ * estimar: o já pago no ano desconta ao direito e, cobrindo-o, a estimativa fica a 0,00
+ * ([subsidioNatalLiquidado], 2026-12-05).
  */
 private const val MES_PAGAMENTO_NATAL = 12
 
@@ -474,7 +498,7 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
      * a pagamentos nem à visibilidade: é o valor que o subsídio teria se fosse liquidado nesse mês.
      * Serve os dois subsídios (Natal e férias). Com [mesPagamento] = dezembro dá o direito do ano
      * inteiro — o "valor fixo anual" do subsídio, que decide se as férias já estão liquidadas
-     * ([subsidioFeriasLiquidado]).
+     * ([subsidioFeriasLiquidado]) e se o Natal já foi pago no ano ([subsidioNatalLiquidado]).
      */
     fun direitoDoSubsidio(mesPagamento: Int = ctx.anoMes.monthValue): Long {
         val admissao = ctx.dataAdmissao ?: return 0L
@@ -487,8 +511,28 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
             tiposTurno = ctx.tiposTurno
         )
     }
+    // Natal: o valor do recibo prevalece. Sem ele, em dezembro estima-se o que **falta receber**
+    // (2026-12-05): direito do ano − já pago nos meses anteriores, nunca abaixo de zero. Com o
+    // subsídio já liquidado — o Natal de 2026 veio em novembro —, o estimado é 0,00; um Natal a
+    // zero não paga SS nem tem retenção autónoma, e é essa a conta que a regra pede (as duas
+    // fórmulas que os calculam ficam como estão). Sem data de admissão o direito é 0, logo o
+    // estimado também, como antes.
+    // Um já pago **negativo** — o estorno de um pagamento lançado a mais num mês anterior — vale
+    // zero: nem liquida o subsídio ([subsidioNatalLiquidado] já exige um pago positivo) nem o
+    // aumenta. Sem o clamp, o estorno somava-se ao direito e dezembro estimava `direito + |estorno|`
+    // (2026-12-05, o caso do já pago negativo).
     val valorNatal = ctx.natalMil.takeIf { it > 0L }
-        ?: if (ctx.anoMes.monthValue == MES_PAGAMENTO_NATAL) direitoDoSubsidio() else 0L
+        ?: if (ctx.anoMes.monthValue == MES_PAGAMENTO_NATAL) {
+            val direitoDoAno = direitoDoSubsidio(mesPagamento = MES_FECHO_DO_ANO)
+            val pagoNoAnoMil = ctx.natalJaPagoMil.coerceAtLeast(0L)
+            if (subsidioNatalLiquidado(pagoNoAnoMil, direitoDoAno)) {
+                0L
+            } else {
+                natalEmFalta(direitoDoAno, pagoNoAnoMil)
+            }
+        } else {
+            0L
+        }
     // Férias: o valor do recibo prevalece. Sem ele, estima-se o que **falta receber**:
     //   direito até ao fim do mês − já pago nos meses anteriores do ano  (nunca abaixo de zero)
     // com uma paragem antes: o subsídio é um valor FIXO ANUAL e quem já recebeu metade ou mais não

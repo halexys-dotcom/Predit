@@ -399,7 +399,7 @@ fun ContratoScreen(
             }
             Text(
                 text = "Rotação fixa: o ciclo projeta os meses automaticamente.\n" +
-                    "PDF mensal: importas o PDF do mês em Mais → Importar Horário.",
+                    "PDF mensal: importas o PDF do mês em Mais → Importar escala.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

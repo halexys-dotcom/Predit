@@ -56,7 +56,7 @@ fun lerPlanetePocket(html: String): LeituraPortal? {
         }
     }
 
-    if (dias.isEmpty()) throw IllegalArgumentException("o formato do Planete Pocket mudou")
+    if (dias.isEmpty()) throw IllegalArgumentException("o formato do ficheiro mudou")
     return LeituraPortal(dias.distinctBy { it.data }.sortedBy { it.data }, avisos)
 }
 

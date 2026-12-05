@@ -10,7 +10,8 @@ import java.time.YearMonth
  * - as rubricas de recurso ("Outros" dos abonos e "Outros" dos descontos) só aparecem com valor;
  * - as rubricas de feriado (`HSUP_DN_FER`, `HSUP_NT_FER`, `DESC_FER`, `ACR_NOT_FER`) só aparecem
  *   nos meses com feriado, mesmo a 0,00 nesses meses;
- * - o subsídio de Natal (`NATAL`) só em dezembro;
+ * - o subsídio de Natal (`NATAL`) só em dezembro — e, desde 2026-12-05, só com algo a receber
+ *   ([mostrarSubsidioNatal]): pago o Natal em novembro, a linha de dezembro desaparece;
  * - o subsídio de férias (`FERIAS`) só quando há férias no mês ou no seguinte;
  * - o subsídio de função (`SUP_FUNCAO`) só nas categorias que o recebem — o Team Leader;
  * - o desconto sindical (`D04`) só nos contratos sindicalizados;
@@ -45,6 +46,88 @@ class LinhasVisiveisTest {
         assertEquals(
             listOf("VENC", "NATAL"),
             visiveis(linhas, mes = dezembro, temFeriado = true).map { it.codigo }
+        )
+    }
+
+    /**
+     * 2026-12-05: em dezembro com o Natal do ano já pago (novembro) a linha não se desenha — o
+     * ViewModel chega aqui com `mostrarNatal = false`. Se o recibo do mês trouxer valor, a rede de
+     * segurança mostra-a de qualquer forma: um valor nunca é escondido.
+     */
+    @Test
+    fun `Natal liquidado nao se desenha em dezembro mas aparece com valor do recibo`() {
+        val aZero = listOf(
+            conferencia("VENC", 921_220L),
+            conferencia("NATAL", 0L)
+        )
+        val doRecibo = listOf(
+            conferencia("VENC", 921_220L),
+            conferencia("NATAL", estimado = 0L, real = 320_000L)
+        )
+        val dezembro = YearMonth.of(2026, 12)
+
+        assertEquals(
+            listOf("VENC"),
+            linhasVisiveis(
+                aZero,
+                temFeriado = true,
+                mostrarNatal = false,
+                mostrarFerias = false,
+                mostrarSubsidioFuncao = false,
+                mostrarSindicato = true
+            ).map { it.codigo }
+        )
+        assertEquals(
+            listOf("VENC", "NATAL"),
+            linhasVisiveis(
+                doRecibo,
+                temFeriado = true,
+                mostrarNatal = false,
+                mostrarFerias = false,
+                mostrarSubsidioFuncao = false,
+                mostrarSindicato = true
+            ).map { it.codigo }
+        )
+        // O mesmo mês pela regra do mês: a linha desenha-se (nada pago no ano).
+        assertEquals(
+            listOf("VENC", "NATAL"),
+            visiveis(aZero, mes = dezembro, temFeriado = true).map { it.codigo }
+        )
+    }
+
+    /**
+     * Novembro de 2026 e os outros meses ficam exatamente como estavam: a regra nova só olha para
+     * dezembro. Em novembro a linha não se desenha pela regra do mês, mas o R31 do recibo (758,65 €)
+     * aparece pela rede de segurança — é assim que a antecipação se vê.
+     */
+    @Test
+    fun `novembro e os outros meses ficam como estavam`() {
+        val novembroAZero = listOf(
+            conferencia("VENC", 1_137_980L),
+            conferencia("NATAL", 0L)
+        )
+        val novembroDoRecibo = listOf(
+            conferencia("VENC", 1_137_980L),
+            conferencia("NATAL", 758_650L)
+        )
+        val novembro = YearMonth.of(2026, 11)
+        val outubro = YearMonth.of(2026, 10)
+
+        assertEquals(
+            listOf("VENC"),
+            visiveis(novembroAZero, mes = novembro, temFeriado = false).map { it.codigo }
+        )
+        assertEquals(
+            listOf("VENC", "NATAL"),
+            visiveis(novembroDoRecibo, mes = novembro, temFeriado = false).map { it.codigo }
+        )
+        assertEquals(
+            listOf("VENC"),
+            visiveis(novembroAZero, mes = outubro, temFeriado = false).map { it.codigo }
+        )
+        assertEquals(
+            listOf("VENC", "NATAL"),
+            visiveis(novembroDoRecibo, mes = outubro, temFeriado = false).map { it.codigo }
         )
     }
 
