@@ -1,6 +1,15 @@
 package pt.haconnect.predit.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -17,12 +26,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -77,11 +91,29 @@ fun PreditApp() {
         val entradaAtual by navController.currentBackStackEntryAsState()
         val rotaAtual = entradaAtual?.destination?.route
 
-        val exibeBarraInferior = Destino.entries.any { it.rota == rotaAtual }
+        // A barra inferior vive neste Scaffold, não no EscalaScreen, mas quem sabe se há modo de
+        // seleção é a Escala: o estado sobe por callback (fase 5, ronda 3). Com o modo ligado a
+        // barra sai e o painel da seleção fica encostado ao fundo, como na maqueta. O modo só
+        // existe com pelo menos um dia escolhido (ronda 4): tirar o último dia, o X do painel, o
+        // voltar do sistema ou a marcação fazem a barra voltar. Ao sair do ecrã Escala ou ao
+        // recriar a atividade a barra volta sempre: o EscalaScreen repõe isto a falso ao sair.
+        var modoSelecaoNaEscala by rememberSaveable { mutableStateOf(false) }
+        val layoutDirection = LocalLayoutDirection.current
+        val rotasDaBarra = remember { Destino.entries.map { it.rota } }
+        val exibeBarraInferior = barraInferiorVisivel(rotaAtual, rotasDaBarra, modoSelecaoNaEscala)
 
         Scaffold(
             bottomBar = {
-                if (exibeBarraInferior) {
+                AnimatedVisibility(
+                    visible = exibeBarraInferior,
+                    // Curta: a barra sobe/desce enquanto o painel da seleção assenta no fundo. A
+                    // altura acompanha (expand/shrink) para o calendário crescer ao mesmo tempo,
+                    // sem um salto no fim da animação.
+                    enter = fadeIn(tween(180)) +
+                        expandVertically(expandFrom = Alignment.Bottom, animationSpec = tween(180)),
+                    exit = fadeOut(tween(180)) +
+                        shrinkVertically(shrinkTowards = Alignment.Bottom, animationSpec = tween(180))
+                ) {
                     NavigationBar {
                         Destino.entries.forEach { destino ->
                             NavigationBarItem(
@@ -111,10 +143,24 @@ fun PreditApp() {
                 }
             }
         ) { padding ->
+            // No modo de seleção o conteúdo passa a ir até ao fundo do ecrã: o painel pinta o
+            // fundo até à margem e respeita o inset do gesto por dentro. Sem isto ficava uma faixa
+            // da cor do Scaffold entre o painel e o rebordo do ecrã.
+            val paddingDoConteudo = if (modoSelecaoNaEscala) {
+                PaddingValues(
+                    start = padding.calculateStartPadding(layoutDirection),
+                    top = padding.calculateTopPadding(),
+                    end = padding.calculateEndPadding(layoutDirection),
+                    bottom = 0.dp
+                )
+            } else {
+                padding
+            }
+
             NavHost(
                 navController = navController,
                 startDestination = Destino.CALENDARIO.rota,
-                modifier = Modifier.padding(padding)
+                modifier = Modifier.padding(paddingDoConteudo)
             ) {
                 composable(Destino.CALENDARIO.rota) {
                     EscalaScreen(
@@ -138,7 +184,9 @@ fun PreditApp() {
                         },
                         onNavegarParaRegistoReal = { epochDay ->
                             navController.navigate("horario/dia/$epochDay")
-                        }
+                        },
+                        // A barra inferior sai enquanto se escolhem dias e volta ao sair do modo.
+                        onModoSelecaoMudou = { ativo -> modoSelecaoNaEscala = ativo }
                     )
                 }
                 composable(Destino.HORARIO.rota) {

@@ -30,10 +30,12 @@ import pt.haconnect.predit.data.repository.AusenciaRepository
 import pt.haconnect.predit.data.repository.RotacaoRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.AplicacaoVigente
+import pt.haconnect.predit.domain.calc.diasComTurnoNaEscala
 import pt.haconnect.predit.domain.calc.diasConsumidos
 import pt.haconnect.predit.domain.calc.feriadosNacionais
 import pt.haconnect.predit.domain.calc.posicaoNoCiclo
 import pt.haconnect.predit.domain.calc.projetarDia
+import pt.haconnect.predit.domain.calc.tiposAusenciaOferecidos
 import pt.haconnect.predit.domain.model.Ausencia
 import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.TipoTurno
@@ -63,15 +65,16 @@ fun EditorAusenciaScreen(
     val ausenciaRepository = remember { AusenciaRepository(db.ausenciaDao()) }
 
     val tiposTurno by turnosViewModel.tiposTurno.collectAsState()
-    val tiposAusenciaAtivos = remember(tiposTurno) {
-        tiposTurno.filter {
-            it.ativo && (it.categoria == CategoriaTurno.FERIAS ||
-                    it.categoria == CategoriaTurno.BAIXA ||
-                    it.categoria == CategoriaTurno.FOLGA ||
-                    it.categoria == CategoriaTurno.FERIADO)
-        }
+    // A partir da 2.6 uma ausência nova é férias ou baixa — a folga e o feriado são dias da
+    // escala, não ausências a marcar. Mas o tipo de uma ausência antiga tem de continuar a
+    // aparecer ao editá-la (ver tiposAusenciaOferecidos): sem isso, abrir uma folga de 2024 para
+    // corrigir a nota trocava-lhe o tipo pelo primeiro da lista.
+    var tipoEmEdicao by remember { mutableStateOf<TipoTurno?>(null) }
+    val tiposAusenciaAtivos = remember(tiposTurno, tipoEmEdicao) {
+        tiposAusenciaOferecidos(tiposTurno, tipoEmEdicao)
     }
     val mapaTipos = remember(tiposTurno) { tiposTurno.associateBy { it.id } }
+    val categoriasPorTipo = remember(tiposTurno) { tiposTurno.associate { it.id to it.categoria } }
 
     val formatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
     val dataAtual = LocalDate.now()
@@ -102,6 +105,7 @@ fun EditorAusenciaScreen(
             if (ausenciaId != 0L) {
                 val existente = ausenciasExistentes.find { it.id == ausenciaId }
                 if (existente != null) {
+                    tipoEmEdicao = mapaTipos[existente.tipoTurnoId]
                     tipoSelecionado = mapaTipos[existente.tipoTurnoId]
                     dataInicioTexto = LocalDate.ofEpochDay(existente.dataInicio).format(formatter)
                     dataFimTexto = LocalDate.ofEpochDay(existente.dataFim).format(formatter)
@@ -338,9 +342,14 @@ fun EditorAusenciaScreen(
 
                 val totalDias = diasLista.size
                 val numDiasConsumidos = diasConsumidos(inicioEpoch, fimEpoch, feriados)
-                val numDiasComTurnoEscala = diasLista.count { (dia, tipo) ->
-                    tipo?.categoria == CategoriaTurno.TRABALHO && dia.toEpochDay() !in feriados
-                }
+                // A conta "dias com turno na escala" vive no domínio (diasComTurnoNaEscala), para o
+                // painel de seleção da Escala dizer exatamente o mesmo número que este editor.
+                val numDiasComTurnoEscala = diasComTurnoNaEscala(
+                    epochDays = (inicioEpoch..fimEpoch).toList(),
+                    aplicacoes = aplicacoesVigentes,
+                    categoriasPorTipo = categoriasPorTipo,
+                    feriados = feriados
+                )
 
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer,
