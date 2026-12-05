@@ -1,5 +1,6 @@
 package pt.haconnect.predit.domain.calc
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -96,6 +97,57 @@ class SubsidiosTest {
         assertFalse(subsidioFeriasLiquidado(5_689_800L, direito))   // 568,98 € — um cêntimo abaixo
         assertTrue(subsidioFeriasLiquidado(5_689_900L, direito))    // 568,99 € — metade exata
         assertTrue(subsidioFeriasLiquidado(8_276_200L, direito))    // 827,62 € — o recibo de outubro
+    }
+
+    /**
+     * A regra do Natal (2026-12-05): ao contrário das férias, o limiar é o **direito inteiro**. Em
+     * 2026 o Natal foi pago em novembro (758,65 €, a antecipação do Despacho n.º 12523-A/2026) e o
+     * direito do ano era 689,02 €: o subsídio está liquidado e dezembro não volta a estimá-lo. Um
+     * cêntimo abaixo do direito ainda é dinheiro a receber; nada pago nunca liquida.
+     */
+    @Test
+    fun `o subsidio de natal fecha quando o pago cobre o direito do ano`() {
+        val direito = 6_890_200L      // 689,02 € — o direito do ano no caso de dezembro de 2026
+        assertFalse(subsidioNatalLiquidado(0L, direito))          // nada pago: mostra o direito
+        assertFalse(subsidioNatalLiquidado(6_890_199L, direito))  // um cêntimo abaixo: ainda falta
+        assertTrue(subsidioNatalLiquidado(6_890_200L, direito))   // o direito exato: fechou
+        assertTrue(subsidioNatalLiquidado(7_586_500L, direito))   // 758,65 € — o recibo de novembro
+    }
+
+    /**
+     * O que falta receber: o direito menos o já pago, nunca abaixo de zero (um pagamento a mais não
+     * dá um subsídio negativo). É esta a conta que dezembro mostra quando o recibo do mês não traz
+     * o Natal.
+     */
+    @Test
+    fun `o natal em falta desconta o ja pago e nunca fica negativo`() {
+        val direito = 6_890_200L
+        assertEquals(direito, natalEmFalta(direito, 0L))              // nada pago: o direito
+        assertEquals(3_890_200L, natalEmFalta(direito, 3_000_000L))   // 689,02 − 300,00 = 389,02
+        assertEquals(0L, natalEmFalta(direito, direito))              // pago tudo: zero
+        assertEquals(0L, natalEmFalta(direito, 7_586_500L))           // pago a mais: zero
+    }
+
+    /**
+     * O já pago **negativo** (2026-12-05) — o estorno de um pagamento lançado a mais num mês
+     * anterior — conta como zero na conta do Natal.
+     *
+     * A soma do ViewModel (`totalJaPagoNoAno`) continua sem limite: um estorno gravado a negativo
+     * desconta mesmo, porque é a verdade do que foi pago naquele mês. O clamp fica no cálculo do
+     * Natal: sem ele, `689,02 − (−758,65)` dava 1 447,67 € de subsídio a receber — dinheiro que
+     * ninguém vai receber. Nem liquida o subsídio (quem deve à empresa não o recebeu) nem o aumenta:
+     * o que falta receber é o direito do ano. Sem direito, continua a zero.
+     */
+    @Test
+    fun `o natal ja pago negativo conta como zero`() {
+        val direito = 6_890_200L      // 689,02 €
+
+        assertFalse(subsidioNatalLiquidado(-7_586_500L, direito))   // −758,65: não recebeu nada
+        assertFalse(subsidioNatalLiquidado(-1L, direito))           // −0,01: idem
+
+        assertEquals(direito, natalEmFalta(direito, -7_586_500L))   // o direito, não direito + 758,65
+        assertEquals(direito, natalEmFalta(direito, -1L))           // o direito, não direito + 0,01
+        assertEquals(0L, natalEmFalta(0L, -7_586_500L))             // sem direito: zero
     }
 
     private fun dia(ano: Int, mes: Int, dia: Int): Long =

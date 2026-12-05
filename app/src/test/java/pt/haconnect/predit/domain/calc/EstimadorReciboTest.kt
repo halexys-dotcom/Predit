@@ -1,6 +1,7 @@
 package pt.haconnect.predit.domain.calc
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pt.haconnect.predit.data.local.TABELAS_IRS_2026
@@ -469,6 +470,47 @@ class EstimadorReciboTest {
     /** Metade do direito ao subsídio de um ano inteiro (1 137,98 € ÷ 2), em 1/10000 €: 568,99 €. */
     private val metadeDoSubsidioAnual = 5_689_900L
 
+    /**
+     * T58 a T62 e T64 (2026-12-05): o subsídio de **Natal já pago no ano** não volta a ser estimado em
+     * dezembro.
+     *
+     * O caso do utilizador, ao cêntimo: em 2026 o Natal foi pago em novembro — 758,65 € no recibo
+     * desse mês, a antecipação do Despacho n.º 12523-A/2026 — e o direito do ano, com a baixa de 1
+     * de janeiro a 24 de maio (144 dias), são 221 dos 365 dias: 1 137,98 € × 221 ÷ 365 = 689,02 €.
+     * A app estimava outra vez os 689,02 € em dezembro, e a linha de Natal, a SS e o IRS autónomo do
+     * mês ficavam inflacionados com dinheiro que já tinha entrado.
+     *
+     * Dezembro de 2026, 22 dias úteis como no T42, com a baixa que dá o direito de 689,02 €. A regra
+     * é a das férias (T53 a T57), com o limiar do Natal: o subsídio fecha quando o que já foi pago
+     * cobre o direito inteiro ([subsidioNatalLiquidado]) e, até lá, o estimado é o que falta
+     * ([natalEmFalta]). O valor do recibo do próprio mês, se vier, prevalece sempre
+     * ([ContextoEstimativa.natalMil]).
+     */
+    private fun contextoDoSubsidioDeNatal(
+        jaPagoMil: Long,
+        natalMil: Long = 0L
+    ): ContextoEstimativa {
+        val dezembro = YearMonth.of(2026, 12)
+        val baixaAteMaio = Ausencia(
+            id = 58,
+            tipoTurnoId = TIPO_BAIXA,
+            dataInicio = LocalDate.of(2026, 1, 1).toEpochDay(),
+            dataFim = LocalDate.of(2026, 5, 24).toEpochDay()
+        )
+        return contexto(
+            dezembro,
+            dias(dezembro, 22),
+            ausencias = listOf(baixaAteMaio)
+        ).copy(
+            tiposTurno = listOf(tipoTrabalho, tipoBaixa),
+            natalMil = natalMil,
+            natalJaPagoMil = jaPagoMil
+        )
+    }
+
+    /** Direito ao subsídio de Natal do ano no cenário do Hugo, em 1/10000 €: 689,02 €. */
+    private val direitoNatalDoAno = 6_890_235L
+
     @Test
     fun `T53 - subsidio de ferias pago na totalidade nao tem nada a estimar`() {
         val est = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = direitoFeriasAteAgosto))
@@ -533,6 +575,141 @@ class EstimadorReciboTest {
     fun `T57 - um centimo abaixo de metade ainda mostra o remanescente`() {
         val abaixo = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = 5_689_800L))
         assertEquals(1_886_341L, abaixo.valor("FERIAS"))
+    }
+
+    /**
+     * T58: o caso do Hugo. O Natal de 2026 foi pago **todo** em novembro (758,65 €, a antecipação do
+     * Despacho n.º 12523-A/2026) e o direito do ano são 689,02 €: o pago cobre o direito, o subsídio
+     * está liquidado e dezembro não estima nada. Antes desta regra a app estimava outra vez os
+     * 689,02 € — dinheiro que já tinha entrado.
+     */
+    @Test
+    fun `T58 - Natal pago em novembro nao volta a ser estimado em dezembro`() {
+        val est = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 7_586_500L))
+
+        assertEquals(0L, est.valor("NATAL"))
+        assertTrue(
+            "758,65 € pagos em novembro cobrem os 689,02 € do direito do ano",
+            subsidioNatalLiquidado(7_586_500L, direitoNatalDoAno)
+        )
+    }
+
+    /**
+     * T59: pago só uma parte do direito (uma prestação de 300,00 € em novembro), o que se estima é o
+     * remanescente: 689,02 − 300,00 = 389,02 €.
+     */
+    @Test
+    fun `T59 - Natal pago em parte estima o que falta receber`() {
+        val est = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 3_000_000L))
+
+        assertEquals(3_890_235L, est.valor("NATAL"))   // 689,0235 − 300,00 = 389,0235 €
+        // 389,02 € fica abaixo do 1.º escalão da tabela I (920 €): sem IRS autónomo (como no T43).
+        assertEquals(0L, est.detalheIrs!!.irsAutonomoSubsidiosMil)
+    }
+
+    /**
+     * T60: nada pago no ano — o direito do ano inteiro, exatamente como antes desta regra (T42, com a
+     * baixa do T45/T46 no meio). É o controlo do cenário: o 689,02 € que a app mostrava em dezembro.
+     */
+    @Test
+    fun `T60 - sem nada pago o Natal continua a ser o direito do ano`() {
+        val est = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 0L))
+
+        // 1 137,98 € × 221 ÷ 365 = 689,0235 € — o ecrã mostra 689,02 €, como antes desta regra.
+        assertEquals(direitoNatalDoAno, est.valor("NATAL"))
+        assertEquals(689.02, est.valor("NATAL") / 10_000.0, 0.005)
+    }
+
+    /**
+     * T61: o valor do recibo do próprio mês prevalece sempre sobre a regra — pago o Natal em
+     * novembro, se o PDF de dezembro trouxer um valor, é esse que se escreve (o estimado não
+     * reescreve o real). Vale também com pagamento parcial.
+     */
+    @Test
+    fun `T61 - o valor do recibo do mes prevalece sobre a regra`() {
+        val liquidado = estimarRecibo(
+            contextoDoSubsidioDeNatal(jaPagoMil = 7_586_500L, natalMil = 500_000L)
+        )
+        assertEquals(500_000L, liquidado.valor("NATAL"))
+
+        val parcial = estimarRecibo(
+            contextoDoSubsidioDeNatal(jaPagoMil = 3_000_000L, natalMil = 100_000L)
+        )
+        assertEquals(100_000L, parcial.valor("NATAL"))
+    }
+
+    /**
+     * T62: com o Natal liquidado o mês não tem subsídio nenhum — a SS não leva os 11 % dele, o IRS
+     * autónomo é 0,00 e o líquido é o de um mês sem Natal. O teste compara o mesmo contexto com e
+     * sem o direito ao subsídio (`.copy(dataAdmissao = null)`), e fixa os números de agosto do T1
+     * (1 309 077 de SS e 512 548 de IRS): são os de dezembro sem Natal nenhum.
+     */
+    @Test
+    fun `T62 - em dezembro liquidado nao ha SS nem IRS do Natal`() {
+        val liquidado = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 7_586_500L))
+        val semNatal = estimarRecibo(
+            contextoDoSubsidioDeNatal(jaPagoMil = 7_586_500L).copy(dataAdmissao = null)
+        )
+
+        assertEquals(0L, semNatal.valor("NATAL"))       // o controlo: sem direito não há subsídio
+        assertEquals(0L, liquidado.valor("NATAL"))
+
+        // 11 % de (1 137,98 + 52,09) — o Natal não entra na base de SS.
+        assertEquals(1_309_077L, liquidado.valor("D01"))
+        // Só o IRS do mês: o autónomo do subsídio é 0,00.
+        assertEquals(512_548L, liquidado.valor("D02"))
+        assertEquals(0L, liquidado.detalheIrs!!.irsAutonomoSubsidiosMil)
+        // 1 137,98 + 172,70 + 52,09, sem o Natal na soma dos abonos.
+        assertEquals(13_627_700L, liquidado.totalAbonos)
+        assertEquals(11_692_277L, liquidado.liquido)
+
+        assertEquals(semNatal.valor("D01"), liquidado.valor("D01"))
+        assertEquals(semNatal.valor("D02"), liquidado.valor("D02"))
+        assertEquals(semNatal.totalDescontos, liquidado.totalDescontos)
+        assertEquals(semNatal.liquido, liquidado.liquido)
+    }
+
+    /**
+     * T63: regressão das férias — a regra do Natal não lhes toca. O mesmo contexto de férias de
+     * agosto de 2026 (T54) dá o mesmo FERIAS, o mesmo D01 e o mesmo D02 com ou sem Natal já pago no
+     * ano; e em agosto o Natal continua a valer 0,00, pague-se o que se pagar em novembro.
+     */
+    @Test
+    fun `T63 - a regra do Natal nao mexe no subsidio de ferias`() {
+        val antes = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = 4_000_000L))
+        val comNatalPago = estimarRecibo(
+            contextoDoSubsidioDeFerias(jaPagoMil = 4_000_000L).copy(natalJaPagoMil = 7_586_500L)
+        )
+
+        assertEquals(3_576_141L, comNatalPago.valor("FERIAS"))   // 757,61 − 400,00
+        assertEquals(antes.valor("FERIAS"), comNatalPago.valor("FERIAS"))
+        assertEquals(antes.valor("D01"), comNatalPago.valor("D01"))
+        assertEquals(antes.valor("D02"), comNatalPago.valor("D02"))
+        assertEquals(0L, comNatalPago.valor("NATAL"))
+    }
+
+    /**
+     * T64 (2026-12-05): o já pago **negativo** — o estorno de um pagamento lançado a mais num mês
+     * anterior — vale zero na conta do Natal. A soma do `totalJaPagoNoAno` continua sem limite
+     * (um estorno gravado a negativo é a verdade do que foi pago naquele mês), mas o motor não o
+     * somava ao direito: sem o `coerceAtLeast(0)`, `direito − (−758,65)` dava 1 447,67 € de subsídio
+     * a receber. Com o clamp, dezembro dá exatamente o mesmo que um ano sem pagamentos.
+     */
+    @Test
+    fun `T64 - Natal ja pago negativo conta como zero`() {
+        val semPago = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 0L))
+        val comEstorno = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = -7_586_500L))
+
+        // O estorno não liquida o subsídio...
+        assertFalse(subsidioNatalLiquidado(-7_586_500L, direitoNatalDoAno))
+        // ...nem o aumenta: 689,02 €, o direito do ano, e não 689,02 + 758,65.
+        assertEquals(semPago.valor("NATAL"), comEstorno.valor("NATAL"))
+        assertEquals(direitoNatalDoAno, comEstorno.valor("NATAL"))
+        assertEquals(direitoNatalDoAno, natalEmFalta(direitoNatalDoAno, -7_586_500L))
+        // A SS e o IRS do mês acompanham o Natal: os mesmos de um dezembro sem nada pago.
+        assertEquals(semPago.valor("D01"), comEstorno.valor("D01"))
+        assertEquals(semPago.valor("D02"), comEstorno.valor("D02"))
+        assertEquals(semPago.liquido, comEstorno.liquido)
     }
 
     @Test

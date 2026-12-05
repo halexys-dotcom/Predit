@@ -151,6 +151,45 @@ fun subsidioFeriasLiquidado(pagoNoAnoMil: Long, direitoAnoMil: Long): Boolean =
     pagoNoAnoMil > 0L && pagoNoAnoMil * 2L >= direitoAnoMil
 
 /**
+ * O subsídio de Natal do ano considera-se **liquidado** quando já foi pago e cobre o direito do
+ * ano civil ([calcularSubsidioProporcional] com o mês de dezembro).
+ *
+ * Regra do utilizador (2026-12-05), e o porquê: em 2026 o Natal foi pago em **novembro** — a
+ * antecipação do Despacho n.º 12523-A/2026, 758,65 € no recibo de novembro — e em dezembro a app
+ * voltava a estimá-lo pelo direito do tempo de serviço do ano (689,02 €), como se nada tivesse
+ * sido pago. A linha de Natal, a SS e o IRS autónomo do mês ficavam inflacionados com dinheiro que
+ * já tinha entrado.
+ *
+ * Ao contrário das férias ([subsidioFeriasLiquidado], que fecha a **metade** porque a segunda
+ * prestação chega no mês seguinte), aqui o limiar é o direito inteiro: o Natal paga-se uma vez por
+ * ano — todo ou em duodécimos, que somam o mesmo. Pagamento a zero nunca liquida: é um ano sem
+ * subsídio pago e o estimador mostra o direito.
+ */
+fun subsidioNatalLiquidado(pagoNoAnoMil: Long, direitoAnoMil: Long): Boolean =
+    pagoNoAnoMil > 0L && pagoNoAnoMil >= direitoAnoMil
+
+/**
+ * O que **falta receber** do subsídio de Natal: o direito do ano menos o que já foi pago nos meses
+ * anteriores, nunca abaixo de zero — um pagamento a mais não pode dar um subsídio negativo.
+ *
+ * Serve a estimativa de dezembro quando o recibo desse mês não traz o Natal
+ * ([ContextoEstimativa.natalJaPagoMil]): pago tudo, zero; pago parte, o remanescente; nada pago, o
+ * direito inteiro, que é o comportamento anterior a esta regra.
+ *
+ * Um já pago **negativo** — o estorno de um pagamento lançado a mais num mês anterior — conta como
+ * zero (o `pagoEfetivoMil` local): o que falta receber é o direito do ano, nunca `direito + |estorno|`. A
+ * soma de `totalJaPagoNoAno` continua sem limite, porque um estorno gravado a negativo é a verdade
+ * do que foi pago naquele mês; o clamp fica aqui, no cálculo do Natal: um estorno não é dinheiro
+ * que se tenha recebido, logo não pode aumentar o subsídio a receber. As férias ficam como estão —
+ * [subsidioFeriasLiquidado] já exige um pago positivo para fechar e a conta delas não usa esta
+ * função.
+ */
+fun natalEmFalta(direitoMil: Long, pagoMil: Long): Long {
+    val pagoEfetivoMil = pagoMil.coerceAtLeast(0L)
+    return (direitoMil - pagoEfetivoMil).coerceAtLeast(0L)
+}
+
+/**
  * Dias de calendário, entre [inicio] e [fim] (inclusive), cobertos por ausências que **não** contam
  * como tempo de serviço para o subsídio. Só a BAIXA ([CategoriaTurno.BAIXA]) desconta: as férias
  * são tempo de serviço pago — é assim que o VENC as trata — e as folgas não são ausências

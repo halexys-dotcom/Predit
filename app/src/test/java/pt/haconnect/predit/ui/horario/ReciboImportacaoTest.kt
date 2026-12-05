@@ -351,6 +351,85 @@ class ReciboImportacaoTest {
         )
     }
 
+    /**
+     * 2026-12-05: o subsídio de Natal já pago lê-se com a mesma função das férias
+     * ([totalJaPagoNoAno], que é o que [totalFeriasJaPagas] passou a chamar) — só muda a rubrica. O
+     * caso do utilizador: o R31 Natal de novembro de 2026 (758,65 €, gravado como `valorReal`)
+     * conta em dezembro; o direito do ano eram 689,02 € e o subsídio fica liquidado.
+     *
+     * O filtro é o mesmo: meses **anteriores** do **mesmo ano**. O próprio dezembro não conta (é o
+     * valor do recibo do mês, que prevalece), novembro de 2025 é o subsídio de outro ano, e um mês
+     * posterior a dezembro não existe — mas se existisse também não contava.
+     */
+    @Test
+    fun `total de Natal ja pago soma os meses anteriores do mesmo ano`() {
+        val natalId = 16L
+        fun gravada(mes: String, valor: Long) = ReciboLinha(
+            reciboMesId = mes,
+            rubricaId = natalId,
+            valorEstimado = 0L,
+            valorReal = valor,
+            natureza = NaturezaRubrica.ABONO,
+            ordem = 16
+        )
+
+        val dezembro = YearMonth.of(2026, 12)
+        assertEquals(
+            "o Natal de novembro de 2026 conta em dezembro",
+            7_586_500L,
+            totalJaPagoNoAno(listOf(gravada("2026-11", 7_586_500L)), natalId, dezembro)
+        )
+        assertEquals(
+            "duas prestacoes (outubro 300,00 + novembro 458,65) somam o que foi pago",
+            7_586_500L,
+            totalJaPagoNoAno(
+                listOf(gravada("2026-10", 3_000_000L), gravada("2026-11", 4_586_500L)),
+                natalId,
+                dezembro
+            )
+        )
+        assertEquals(
+            "o proprio mes nao conta",
+            0L,
+            totalJaPagoNoAno(listOf(gravada("2026-12", 7_586_500L)), natalId, dezembro)
+        )
+        assertEquals(
+            "novembro de 2025 e o subsidio de outro ano",
+            0L,
+            totalJaPagoNoAno(listOf(gravada("2025-11", 7_586_500L)), natalId, dezembro)
+        )
+        assertEquals(
+            "um mes posterior nao conta",
+            0L,
+            totalJaPagoNoAno(listOf(gravada("2026-12", 7_586_500L)), natalId, YearMonth.of(2026, 11))
+        )
+        assertEquals(
+            "um mes a zero soma zero",
+            0L,
+            totalJaPagoNoAno(listOf(gravada("2026-11", 0L)), natalId, dezembro)
+        )
+        assertEquals(
+            "noutra rubrica nao conta",
+            0L,
+            totalJaPagoNoAno(
+                listOf(gravada("2026-11", 7_586_500L).copy(rubricaId = 15L)),
+                natalId,
+                dezembro
+            )
+        )
+        assertEquals(
+            "sem a rubrica no catalogo nao ha nada a descontar",
+            0L,
+            totalJaPagoNoAno(listOf(gravada("2026-11", 7_586_500L)), null, dezembro)
+        )
+        // A leitura das férias é esta mesma: a função antiga delega em totalJaPagoNoAno.
+        val linhas = listOf(gravada("2026-11", 7_586_500L))
+        assertEquals(
+            totalJaPagoNoAno(linhas, natalId, dezembro),
+            totalFeriasJaPagas(linhas, natalId, dezembro)
+        )
+    }
+
     private fun rubrica(id: Long, codigo: String) = Rubrica(
         id = id,
         codigo = codigo,
