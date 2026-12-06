@@ -10,19 +10,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,10 +23,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -64,11 +53,13 @@ import pt.haconnect.predit.ui.turnos.EditorRotacaoScreen
 import pt.haconnect.predit.ui.turnos.EditorTipoTurnoScreen
 import pt.haconnect.predit.ui.turnos.TurnosScreen
 
-enum class Destino(val rota: String, val titulo: String, val icone: ImageVector) {
-    CALENDARIO("calendario", "Escala", Icons.Default.DateRange),
-    HORARIO("horario", "Horário", Icons.AutoMirrored.Filled.List),
-    TURNOS("turnos", "Turnos", Icons.Default.Refresh),
-    MAIS("mais", "Mais", Icons.Default.MoreVert)
+enum class Destino(val rota: String, val titulo: String) {
+    CALENDARIO("calendario", "Escala"),
+    // O nome visível do 2.º separador é «Horas»; a rota, o destino e o ecrã (HorarioScreen) não
+    // mudaram. O ícone de cada separador vive em BarraInferiorPredit.kt, com a própria barra.
+    HORARIO("horario", "Horas"),
+    TURNOS("turnos", "Turnos"),
+    MAIS("mais", "Mais")
 }
 
 @Composable
@@ -114,32 +105,20 @@ fun PreditApp() {
                     exit = fadeOut(tween(180)) +
                         shrinkVertically(shrinkTowards = Alignment.Bottom, animationSpec = tween(180))
                 ) {
-                    NavigationBar {
-                        Destino.entries.forEach { destino ->
-                            NavigationBarItem(
-                                selected = rotaAtual == destino.rota,
-                                onClick = {
-                                    navController.navigate(destino.rota) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = { Icon(destino.icone, contentDescription = destino.titulo) },
-                                label = {
-                                    Text(
-                                        text = destino.titulo,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Visible,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                    // A barra é nossa (BarraInferiorPredit): o NavigationBar do Material tem a
+                    // altura fixa nos 80 dp. O mesmo aspeto, 16 dp mais baixo.
+                    BarraInferiorPredit(
+                        destinoSelecionado = Destino.entries.firstOrNull { it.rota == rotaAtual },
+                        onSelecionar = { destino ->
+                            navController.navigate(destino.rota) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
                                 }
-                            )
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
-                    }
+                    )
                 }
             }
         ) { padding ->
@@ -160,7 +139,18 @@ fun PreditApp() {
             NavHost(
                 navController = navController,
                 startDestination = Destino.CALENDARIO.rota,
-                modifier = Modifier.padding(paddingDoConteudo)
+                // Ronda 2026-12-05: o `padding` de cima já desconta a barra de estado (e o de
+                // baixo a barra inferior ou a barra de gestos), mas as barras de título de cada
+                // ecrã (`TopAppBar` aplica `TopAppBarDefaults.windowInsets` por dentro) e os
+                // `statusBarsPadding()` dos separadores Horas e Turnos voltavam a somar o mesmo
+                // inset: daí o vazio da altura da barra de estado entre o sistema e o título, que
+                // empurrava o título para o meio do ecrã. Consumir aqui os valores já aplicados
+                // resolve o problema num só sítio (e o mesmo vale ao fundo): quem lê os insets
+                // depois deste ponto vê zero no que já foi descontado. A Escala e o Mais, que não
+                // aplicam inset nenhum por dentro, ficam exactamente como estavam.
+                modifier = Modifier
+                    .padding(paddingDoConteudo)
+                    .consumeWindowInsets(paddingDoConteudo)
             ) {
                 composable(Destino.CALENDARIO.rota) {
                     EscalaScreen(

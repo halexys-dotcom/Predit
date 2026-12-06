@@ -65,10 +65,11 @@ fun EditorAusenciaScreen(
     val ausenciaRepository = remember { AusenciaRepository(db.ausenciaDao()) }
 
     val tiposTurno by turnosViewModel.tiposTurno.collectAsState()
-    // A partir da 2.6 uma ausência nova é férias ou baixa — a folga e o feriado são dias da
-    // escala, não ausências a marcar. Mas o tipo de uma ausência antiga tem de continuar a
-    // aparecer ao editá-la (ver tiposAusenciaOferecidos): sem isso, abrir uma folga de 2024 para
-    // corrigir a nota trocava-lhe o tipo pelo primeiro da lista.
+    // O editor oferece férias, baixa e folga ativas (ver tiposAusenciaOferecidos): a folga é a
+    // troca de folga — dar a folga num dia que a escala dava como turno. O tipo de uma ausência
+    // antiga tem de continuar a aparecer ao editá-la, mesmo que seja feriado ou um tipo já
+    // desativado: sem isso, abrir uma folga de 2024 para corrigir a nota trocava-lhe o tipo pelo
+    // primeiro da lista.
     var tipoEmEdicao by remember { mutableStateOf<TipoTurno?>(null) }
     val tiposAusenciaAtivos = remember(tiposTurno, tipoEmEdicao) {
         tiposAusenciaOferecidos(tiposTurno, tipoEmEdicao)
@@ -344,11 +345,15 @@ fun EditorAusenciaScreen(
                 val numDiasConsumidos = diasConsumidos(inicioEpoch, fimEpoch, feriados)
                 // A conta "dias com turno na escala" vive no domínio (diasComTurnoNaEscala), para o
                 // painel de seleção da Escala dizer exatamente o mesmo número que este editor.
+                // Com férias escolhidas os fins de semana ficam de fora: o calendário mostrado por
+                // baixo já os põe a folga, e as férias não os gastam (ver aplicarAusencias e
+                // diasConsumidos). Uma baixa substitui o fim de semana como qualquer outro dia.
                 val numDiasComTurnoEscala = diasComTurnoNaEscala(
                     epochDays = (inicioEpoch..fimEpoch).toList(),
                     aplicacoes = aplicacoesVigentes,
                     categoriasPorTipo = categoriasPorTipo,
-                    feriados = feriados
+                    feriados = feriados,
+                    ignorarFimDeSemana = tipoSelecionado?.categoria == CategoriaTurno.FERIAS
                 )
 
                 Surface(
@@ -421,10 +426,18 @@ fun EditorAusenciaScreen(
                                                        dia.dayOfWeek == DayOfWeek.SUNDAY
                                     val categoriaProjetada = tipoProjetado?.categoria
                                     val eSubstituivel = tipoProjetado == null || categoriaProjetada == CategoriaTurno.TRABALHO
+                                    // Só as férias põem um fim de semana a folga (aplicarAusencias):
+                                    // a baixa, a folga e o feriado substituem o dia como qualquer
+                                    // outro, e a pré-visualização tem de dizer o que fica gravado.
+                                    // Com a folga escolhida, um sábado com turno lê-se "Turno → Folga".
+                                    val fimDeSemanaFicaFolga = eFimDeSemana && when (tipoSelecionado?.categoria) {
+                                        null, CategoriaTurno.FERIAS -> true
+                                        else -> false
+                                    }
 
                                     val texto = when {
                                         !eSubstituivel -> nomeProjetado
-                                        eFimDeSemana -> "$nomeProjetado Folga"
+                                        fimDeSemanaFicaFolga -> "$nomeProjetado Folga"
                                         else -> "$nomeProjetado → ${tipoSelecionado?.nome ?: "Ausência"}"
                                     }
 

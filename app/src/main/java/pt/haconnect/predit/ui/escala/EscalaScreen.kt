@@ -83,11 +83,13 @@ import pt.haconnect.predit.domain.calc.duracaoMinutos
 import pt.haconnect.predit.domain.calc.entrarNaSelecao
 import pt.haconnect.predit.domain.calc.escolherTituloDoMes
 import pt.haconnect.predit.domain.calc.estenderSelecao
-import pt.haconnect.predit.domain.calc.feriadosNacionais
+import pt.haconnect.predit.domain.calc.feriadosParaIntervalo
 import pt.haconnect.predit.domain.calc.formatarHoraMin
 import pt.haconnect.predit.domain.calc.primeiroTipoAtivoDaCategoria
 import pt.haconnect.predit.domain.calc.textoDasDatas
 import pt.haconnect.predit.domain.calc.textoDiasComAusencia
+import pt.haconnect.predit.domain.calc.textoFimDeSemanaDaSelecao
+import pt.haconnect.predit.domain.calc.textoTurnoSubstituido
 import pt.haconnect.predit.domain.calc.tituloCompletoDoMes
 import pt.haconnect.predit.domain.calc.tituloDaSelecao
 import pt.haconnect.predit.domain.calc.trocosSeguidos
@@ -169,6 +171,19 @@ fun EscalaScreen(
             aplicacoes = contextoDeMarcacao.aplicacoes,
             categoriasPorTipo = categoriasPorTipo,
             feriados = feriadosDaSelecao
+        )
+    }
+    // Quantos desses dias caem a sábado ou domingo. O tipo ainda não está escolhido — o painel
+    // oferece férias e baixa —, por isso o número principal não lhes toca: é esta diferença entre
+    // a contagem toda e a contagem sem fins de semana que a nota secundária explica, porque só as
+    // férias deixam esses dias por gastar.
+    val diasComTurnoAoFimDeSemana = remember(diasComTurno, diasParaMarcar, contextoDeMarcacao.aplicacoes, categoriasPorTipo, feriadosDaSelecao) {
+        diasComTurno - diasComTurnoNaEscala(
+            epochDays = diasParaMarcar,
+            aplicacoes = contextoDeMarcacao.aplicacoes,
+            categoriasPorTipo = categoriasPorTipo,
+            feriados = feriadosDaSelecao,
+            ignorarFimDeSemana = true
         )
     }
     // O primeiro tipo ativo de cada categoria, pela ordem do catálogo. Sem nenhum ativo não há
@@ -572,7 +587,8 @@ fun EscalaScreen(
                         // Fase 5, ronda 10 — a hora voltou a ser uma linha por baixo do chip, e a
                         // altura natural mínima da célula é a do pior caso (o dia com hora): o
                         // padding de 2 dp de cima, o número, os 2 dp antes do chip, o chip de 22 dp,
-                        // o vão de 2,5 dp, a linha da hora e os 2 dp de baixo. As linhas da grelha
+                        // o vão de 7,5 dp entre o chip e a hora ([ESPACO_ENTRE_CHIP_E_HORA]), a
+                        // linha da hora e os 2 dp de baixo. As linhas da grelha
                         // nunca descem abaixo dela: se a área não der (ou a letra do sistema estiver
                         // em "Maior"), o mês desliza — o `precisaDeslizar` vê esta mesma altura e
                         // liga o deslize — em vez de cortar a hora.
@@ -656,6 +672,7 @@ fun EscalaScreen(
                                                     alturaDoNumero = alturaDoNumero,
                                                     estiloDaLinhaDaHora = estiloDaHoraNaCelula,
                                                     alturaDaLinhaDaHora = alturaDaLinhaDaHora,
+                                                    alturaDaCelula = alturaDaLinha,
                                                     onClick = {
                                                         if (modoSelecao) {
                                                             // No modo de seleção o toque junta ou tira o
@@ -821,7 +838,7 @@ fun EscalaScreen(
             // Painel da seleção: em baixo, encostado ao rebordo do ecrã (a barra inferior sai no
             // modo de seleção), por cima do rodapé dos totais e fora do calendário, para os dias
             // continuarem a poder ser tocados com o painel aberto. Altura = o conteúdo (o punho,
-            // três linhas de texto e dois botões), não uma folha que tapa o mês; a altura real é
+            // as linhas de texto e os dois botões), não uma folha que tapa o mês; a altura real é
             // comunicada ao calendário para ele abrir espaço em baixo.
             if (modoSelecao) {
                 PainelSelecao(
@@ -829,6 +846,7 @@ fun EscalaScreen(
                     diasParaMarcar = diasParaMarcar,
                     diasComAusencia = diasComAusenciaNaSelecao,
                     diasComTurno = diasComTurno,
+                    diasComTurnoAoFimDeSemana = diasComTurnoAoFimDeSemana,
                     tipoFerias = tipoFerias,
                     tipoBaixa = tipoBaixa,
                     onMarcarFerias = { marcarAusenciasEmLote(tipoFerias, "Férias marcadas") },
@@ -897,14 +915,19 @@ fun EscalaScreen(
                             }
                         }
 
-                        if (dia.ausencia != null && dia.tipoTurnoProjetado != null) {
+                        // Só quando havia mesmo um turno de trabalho para substituir, e sem
+                        // repetir o nome entre parênteses quando a abreviatura é a mesma palavra
+                        // (ver textoTurnoSubstituido): uma baixa num dia de folga dizia
+                        // "Turno projetado substituído: Folga (Folga)".
+                        val textoSubstituido = textoTurnoSubstituido(dia.tipoTurnoProjetado)
+                        if (dia.ausencia != null && textoSubstituido != null) {
                             Surface(
                                 color = MaterialTheme.colorScheme.tertiaryContainer,
                                 shape = MaterialTheme.shapes.small,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "Turno projetado substituído: ${dia.tipoTurnoProjetado.nome} (${dia.tipoTurnoProjetado.abreviatura})",
+                                    text = textoSubstituido,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                     modifier = Modifier.padding(12.dp)
@@ -1249,10 +1272,13 @@ private val CORPO_DA_HORA = 11.sp
 private val CORPO_MINIMO_DA_HORA = 7.sp
 
 /**
- * Vão entre o chip e a linha da hora (fase 5, rondas 7 e 10 — o da ronda 8): 2,5 dp. Só existe nos
- * dias que têm hora; nos outros não se reserva espaço nenhum.
+ * Vão entre o chip e a linha da hora (fase 5, rondas 7 e 10 — o da ronda 8, agora mais afastado): 7,5
+ * dp. São os 2,5 dp de sempre mais 5 dp, para a hora não ficar colada ao fundo do chip. É o mesmo vão
+ * em todos os meses (4, 5 e 6 semanas) e em todos os dias que têm hora, feriados incluídos — o que
+ * muda de mês para mês é só a altura da célula, que continua a ser a da grelha. Só existe nos dias
+ * que têm hora; nos outros não se reserva espaço nenhum.
  */
-private val ESPACO_ENTRE_CHIP_E_HORA = 2.5.dp
+private val ESPACO_ENTRE_CHIP_E_HORA = 7.5.dp
 
 /** Marca estável da linha da hora na célula, para os testes de UI a encontrarem. */
 private const val TAG_DA_HORA_NA_CELULA = "hora-celula-dia"
@@ -1460,6 +1486,7 @@ private fun CelulaDiaCalendario(
     alturaDoNumero: Dp,
     estiloDaLinhaDaHora: TextStyle,
     alturaDaLinhaDaHora: Dp,
+    alturaDaCelula: Dp,
     modifier: Modifier = Modifier
 ) {
     val alpha = if (dia.pertenceAoMesAtual) 1f else 0.38f
@@ -1502,14 +1529,23 @@ private fun CelulaDiaCalendario(
     }
     // Fase 5, rondas 6 e 10 — a célula volta a ter a altura da grelha (a área a dividir pelas semanas),
     // mas o realce do dia escolhido não a acompanha: fica só da altura do conteúdo (número + chip de
-    // 22 dp + vão de 2,5 dp + linha da hora + 6 dp), senão o contorno de 2 dp esticado lia-se como
+    // 22 dp + vão de 7,5 dp + linha da hora + 6 dp), senão o contorno de 2 dp esticado lia-se como
     // uma barra vertical comprida. As faixas de feriado e de "hoje" continuam a encher a célula, como
     // na ronda 4.
     val cantosDaCelula = RoundedCornerShape(8.dp)
-    val alturaDoRealce = 2.dp + alturaDoNumero +
+    val alturaDoConteudoDoRealce = 2.dp + alturaDoNumero +
         (if (tipoChip != null) 2.dp + ALTURA_CHIP else 0.dp) +
         (if (horaDoDia != null) ESPACO_ENTRE_CHIP_E_HORA + alturaDaLinhaDaHora else 0.dp) +
         FOLGA_DO_CONTEUDO
+    // Nos meses de 6 semanas a célula é mais baixa do que o conteúdo mais a margem de 6 dp: aí o
+    // realce encolhe até à altura da célula, para o contorno de 2 dp nunca ficar fora dela (nem
+    // cortado pela `Surface`). Nos meses de 4 e 5 semanas o conteúdo mais a margem cabe na célula e
+    // o realce fica exatamente como sempre foi, a abraçar o chip e a hora.
+    val alturaDoRealce = if (alturaDaCelula > 0.dp) {
+        alturaDoConteudoDoRealce.coerceAtMost(alturaDaCelula)
+    } else {
+        alturaDoConteudoDoRealce
+    }
     // O par da maqueta é fundo azul-marinho escuro + contorno azul claro. O `primaryContainer` do
     // tema dinâmico deste telemóvel é um azul *claro*: usado como fundo, engolia o contorno (que é
     // o `primary`, da mesma família) e o número do dia. O equivalente do tema que dá o fundo escuro
@@ -1572,7 +1608,7 @@ private fun CelulaDiaCalendario(
                     val textoChip = textoPosto ?: tipoChip.abreviatura
                     Spacer(modifier = Modifier.height(2.dp))
                     // Fase 5, ronda 10 — o chip de uma linha de sempre (22 dp) e, quando o dia tem
-                    // hora de entrada, a linha da hora por baixo dele: 2,5 dp de vão, centrada, da
+                    // hora de entrada, a linha da hora por baixo dele: 7,5 dp de vão, centrada, da
                     // cor do número do dia e com o auto-encolher de sempre. Sem hora não se reserva
                     // espaço nenhum.
                     ChipDiaCalendario(
@@ -1618,19 +1654,22 @@ private fun CelulaDiaCalendario(
  * Feriados nacionais de todos os anos que a lista de dias abrange.
  *
  * A seleção pode atravessar o fim do ano (30 de dezembro a 2 de janeiro), por isso a união cobre
- * o ano do primeiro e o do último dia. Só nacionais: o municipal é do contrato e o painel não o
- * tem à mão — a diferença é de um dia, no máximo, na contagem "com turno na escala".
+ * o ano do primeiro e o do último dia — a união por ano vive em [feriadosParaIntervalo], a mesma
+ * que a grelha da Escala usa. Só nacionais: o municipal é do contrato e o painel não o tem à mão
+ * — a diferença é de um dia, no máximo, na contagem "com turno na escala".
  */
 private fun feriadosDoIntervalo(epochDays: List<Long>): Set<Long> {
     if (epochDays.isEmpty()) return emptySet()
-    val primeiroAno = LocalDate.ofEpochDay(epochDays.first()).year
-    val ultimoAno = LocalDate.ofEpochDay(epochDays.last()).year
-    return (primeiroAno..ultimoAno).flatMap { feriadosNacionais(it) }.toSet()
+    return feriadosParaIntervalo(
+        inicio = LocalDate.ofEpochDay(epochDays.min()),
+        fim = LocalDate.ofEpochDay(epochDays.max())
+    )
 }
 
 /**
  * Painel do modo de seleção: quantos dias estão escolhidos, quais são (por extenso), quantos
- * ficam de fora por já terem ausência, e os dois botões que gravam — férias ou baixa.
+ * ficam de fora por já terem ausência, quantos dos que contam caem ao fim de semana, e os dois
+ * botões que gravam — férias ou baixa.
  *
  * Fica encostado ao fundo do ecrã (no modo de seleção a barra inferior sai), por cima do rodapé
  * dos totais mas sem tapar o calendário: os dias continuam a poder ser tocados com o painel
@@ -1652,6 +1691,8 @@ private fun PainelSelecao(
     diasParaMarcar: List<Long>,
     diasComAusencia: Int,
     diasComTurno: Int,
+    /** Dias de trabalho da seleção que caem a sábado ou domingo (só as férias os não gastam). */
+    diasComTurnoAoFimDeSemana: Int,
     tipoFerias: TipoTurno?,
     tipoBaixa: TipoTurno?,
     onMarcarFerias: () -> Unit,
@@ -1732,6 +1773,17 @@ private fun PainelSelecao(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            // Nota dos fins de semana logo por baixo do número que explica: os dias de trabalho
+            // que caem a sábado ou domingo contam na linha de cima mas as férias não os gastam.
+            textoFimDeSemanaDaSelecao(diasComTurnoAoFimDeSemana)?.let { texto ->
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = texto,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
             if (diasComAusencia > 0) {
                 Spacer(modifier = Modifier.height(2.dp))

@@ -37,6 +37,35 @@ fun feriadosNacionais(ano: Int): Set<Long> {
 }
 
 /**
+ * Feriados de todos os anos que [inicio]…[fim] atravessa: os nacionais de cada ano mais o
+ * municipal do contrato, quando o município tem um dia fixo.
+ *
+ * Serve as vistas que desenham um intervalo e não um mês: a grelha da Escala mostra os dias do
+ * mês anterior e do seguinte, por isso em dezembro atravessa o fim do ano e o 1 de janeiro tem
+ * de vir no conjunto — com os feriados de um ano só, o primeiro dia do ano aparecia na grelha
+ * sem o destaque de feriado (e o 31 de dezembro de 2026, na grelha de janeiro, idem).
+ *
+ * A união é **por ano inteiro**, não recortada ao intervalo: é o que a grelha precisa (pinta o
+ * dia se ele estiver no conjunto) e o que o código fazia antes para o ano visível. Com [inicio] e
+ * [fim] no mesmo ano devolve exatamente `feriadosNacionais(ano)` mais o municipal.
+ *
+ * Domínio puro: datas de entrada, epochDay à saída.
+ */
+fun feriadosParaIntervalo(
+    inicio: LocalDate,
+    fim: LocalDate,
+    municipioFeriadoDia: Int = 0,
+    municipioFeriadoMes: Int = 0
+): Set<Long> {
+    if (fim.isBefore(inicio)) return emptySet()
+
+    return (inicio.year..fim.year).flatMap { ano ->
+        feriadosNacionais(ano) +
+            listOfNotNull(feriadoMunicipal(ano, municipioFeriadoDia, municipioFeriadoMes))
+    }.toSet()
+}
+
+/**
  * Cálculo da Páscoa pelo algoritmo de Meeus/Jones/Butcher (Gregoriano).
  */
 fun calcularPascoa(ano: Int): LocalDate {

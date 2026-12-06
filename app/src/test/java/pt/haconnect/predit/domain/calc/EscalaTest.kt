@@ -222,4 +222,45 @@ class EscalaTest {
         assertEquals(FERIADO, dia25?.tipoTurnoEfetivoId) // Feriado mantido intacto!
         assertEquals(F, dia26?.tipoTurnoEfetivoId) // Sábado de férias torna-se folga
     }
+
+    /**
+     * Ronda 3.0 — caracterização da regra que já existia: o feriado manda sobre a folga. A troca de
+     * folga volta a poder marcar-se, mas marcar folga num dia que a escala dá como feriado não
+     * substitui nada: a ausência fica registada (bruta) e o dia continua a ser feriado. É a mesma
+     * condição de [aplicarAusencias] (só é efetiva em dias sem tipo ou de categoria TRABALHO) que
+     * já valia para as férias e para a baixa.
+     */
+    @Test fun `ausencia de folga num dia de feriado - o feriado mantem-se`() {
+        val inicio = LocalDate.of(2026, 12, 24).toEpochDay()
+        val feriadoDia = LocalDate.of(2026, 12, 25).toEpochDay()
+        val fim = LocalDate.of(2026, 12, 26).toEpochDay()
+
+        val aplicacaoFeriado = AplicacaoVigente(
+            validoDe = LocalDate.of(2026, 1, 1).toEpochDay(),
+            validoAte = null,
+            dataAncora = LocalDate.of(2026, 12, 24).toEpochDay(),
+            slots = listOf(T, FERIADO, T)
+        )
+        val trocaDeFolga = Ausencia(id = 1, tipoTurnoId = F, dataInicio = inicio, dataFim = fim)
+
+        val diasComEstado = aplicarAusencias(
+            projetarIntervalo(inicio, fim, listOf(aplicacaoFeriado)),
+            listOf(trocaDeFolga),
+            categorias
+        )
+
+        val dia24 = diasComEstado.find { it.epochDay == inicio }
+        val dia25 = diasComEstado.find { it.epochDay == feriadoDia }
+        val dia26 = diasComEstado.find { it.epochDay == fim }
+
+        // Nos dias de trabalho a folga substitui o turno projetado...
+        assertEquals(F, dia24?.tipoTurnoEfetivoId)
+        assertEquals(F, dia26?.tipoTurnoEfetivoId)
+        assertNotNull(dia24?.ausenciaEfetiva)
+
+        // ...no feriado não substitui nada, mas a ausência não desaparece do registo.
+        assertEquals(FERIADO, dia25?.tipoTurnoEfetivoId)
+        assertNull(dia25?.ausenciaEfetiva)
+        assertNotNull(dia25?.ausenciaBruta)
+    }
 }

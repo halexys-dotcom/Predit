@@ -1,7 +1,7 @@
 {
-  "versionCode": 36,
-  "versionName": "2.6.0",
+  "versionCode": 37,
+  "versionName": "3.0.0",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v2.6.0/app-github-release.apk",
-  "changelog": "Interface mais simples: menu Mais reorganizado com secções e ícones, simulador de IRS e conferência do recibo mais claros, editor de turnos mais simples e marcação de férias e baixas diretamente no calendário, com seleção de vários dias, hora de entrada em cada dia e desfazer. Corrigido o subsídio de Natal: quando já foi pago num mês anterior, deixa de ser estimado outra vez em dezembro."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v3.0.0/app-github-release.apk",
+  "changelog": "Versão final da interface: separador Horas com ícone de relógio e barra inferior mais compacta, ecrãs sem vazio no topo, Conferência com as linhas completas e sem totais enganadores em semestres sem registos. O IRS retido no ano e a data de fecho passam a ser preenchidos ao importar o recibo. A Folga volta a poder ser marcada como ausência (troca de folga). Textos e contagens da Escala mais coerentes: turno substituído, fins de semana de férias e feriado de 1 de janeiro visível em dezembro."
 }

@@ -102,4 +102,70 @@ class FeriadosTest {
         assertFalse(temFeriadoNoMes(setembro, municipioFeriadoDia = 0, municipioFeriadoMes = 0))
         assertFalse(temFeriadoNoMes(setembro, municipioFeriadoDia = 13, municipioFeriadoMes = 6))
     }
+
+    // --- feriados de um intervalo (grelha da Escala, que atravessa o fim do ano) ---
+
+    @Test
+    fun `T8 - intervalo dentro de um ano traz os feriados desse ano como antes`() {
+        // A união é por ano inteiro, não recortada ao intervalo: é o que a grelha usava (pintava
+        // o dia se ele estivesse no conjunto).
+        assertEquals(
+            feriadosNacionais(2026),
+            feriadosParaIntervalo(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31))
+        )
+    }
+
+    @Test
+    fun `T9 - a grelha de dezembro de 2026 traz o 1 de janeiro de 2027`() {
+        // 1/12/2026 é terça: a grelha começa a 30/11 e acaba a 3/1/2027.
+        val dezembro = feriadosParaIntervalo(LocalDate.of(2026, 11, 30), LocalDate.of(2027, 1, 3))
+
+        assertTrue(LocalDate.of(2027, 1, 1).toEpochDay() in dezembro)
+        assertTrue(LocalDate.of(2026, 12, 1).toEpochDay() in dezembro)
+        assertTrue(LocalDate.of(2026, 12, 8).toEpochDay() in dezembro)
+    }
+
+    @Test
+    fun `T10 - a grelha de janeiro de 2027 nao marca 31 de dezembro e marca 1 de janeiro`() {
+        // 1/1/2027 é sexta: a grelha começa a 28/12/2026 e acaba a 31/1/2027.
+        val janeiro = feriadosParaIntervalo(LocalDate.of(2026, 12, 28), LocalDate.of(2027, 1, 31))
+
+        // 31/12 não é feriado nacional em Portugal — o que interessa é que o dia anterior ao ano
+        // novo não ganha destaque, e que o 1 de janeiro, do outro ano, ganha.
+        assertFalse(LocalDate.of(2026, 12, 31).toEpochDay() in janeiro)
+        assertTrue(LocalDate.of(2027, 1, 1).toEpochDay() in janeiro)
+        assertTrue(LocalDate.of(2026, 12, 25).toEpochDay() in janeiro)
+    }
+
+    @Test
+    fun `T11 - o feriado municipal aparece em cada ano do intervalo`() {
+        val dezembro = feriadosParaIntervalo(
+            inicio = LocalDate.of(2026, 11, 30),
+            fim = LocalDate.of(2027, 1, 3),
+            municipioFeriadoDia = 13,
+            municipioFeriadoMes = 6
+        )
+
+        assertTrue(LocalDate.of(2026, 6, 13).toEpochDay() in dezembro)
+        assertTrue(LocalDate.of(2027, 6, 13).toEpochDay() in dezembro)
+    }
+
+    @Test
+    fun `T12 - o municipal de janeiro entra na grelha de dezembro`() {
+        val dezembro = feriadosParaIntervalo(
+            inicio = LocalDate.of(2026, 11, 30),
+            fim = LocalDate.of(2027, 1, 3),
+            municipioFeriadoDia = 2,
+            municipioFeriadoMes = 1
+        )
+
+        assertTrue(LocalDate.of(2027, 1, 2).toEpochDay() in dezembro)
+    }
+
+    @Test
+    fun `T13 - intervalo invertido nao tem feriados`() {
+        assertTrue(
+            feriadosParaIntervalo(LocalDate.of(2027, 1, 3), LocalDate.of(2026, 11, 30)).isEmpty()
+        )
+    }
 }

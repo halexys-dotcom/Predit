@@ -1,6 +1,7 @@
 package pt.haconnect.predit.domain.calc
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pt.haconnect.predit.domain.model.Ausencia
@@ -226,5 +227,18 @@ class MarcacaoEmLoteTest {
     fun `aviso de dias com ausencia no singular e no plural`() {
         assertEquals("1 já tem ausência e fica de fora", textoDiasComAusencia(1))
         assertEquals("2 já têm ausência e ficam de fora", textoDiasComAusencia(2))
+    }
+
+    // --- nota dos dias ao fim de semana ---
+
+    @Test
+    fun `nota do fim de semana no singular e no plural`() {
+        assertEquals("1 ao fim de semana: as férias não o gastam", textoFimDeSemanaDaSelecao(1))
+        assertEquals("2 ao fim de semana: as férias não os gastam", textoFimDeSemanaDaSelecao(2))
+    }
+
+    @Test
+    fun `sem dias ao fim de semana nao ha nota`() {
+        assertNull(textoFimDeSemanaDaSelecao(0))
     }
 }
