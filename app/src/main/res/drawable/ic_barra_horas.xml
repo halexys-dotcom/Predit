@@ -1,0 +1,23 @@
+<!-- Relógio de traço do separador Horas da barra inferior (maqueta): círculo de 8 de raio e os
+     ponteiros das 12 para as 4 (12 → 12,8 → 15,12). Só traço, como os ícones do menu Mais; a cor vem
+     do tint do tema aplicado pelo `Icon`. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M12 8v4l3 2"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>

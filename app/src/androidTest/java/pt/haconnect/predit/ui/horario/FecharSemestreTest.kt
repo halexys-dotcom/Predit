@@ -148,9 +148,9 @@ class FecharSemestreTest {
 
     @Test
     fun fecharSemestre_2S2025_gravaCicloEMostraEstadoFechado() {
-        // Horário -> Conferência
-        esperarPorTexto("Horário")
-        composeTestRule.onNodeWithText("Horário").performClick()
+        // Horas -> Conferência
+        esperarPorTexto("Horas")
+        composeTestRule.onNodeWithText("Horas").performClick()
         esperarPorTexto("Conferência")
         composeTestRule.onNodeWithText("Conferência").performClick()
 

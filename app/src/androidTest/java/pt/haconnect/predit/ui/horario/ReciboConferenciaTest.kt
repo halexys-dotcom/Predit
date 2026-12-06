@@ -71,7 +71,7 @@ class ReciboConferenciaTest {
      * Numa instalação limpa o contrato nasce por configurar e a app fica no primeiro arranque.
      * A linha do contrato é criada pela app no onOpen, de forma assíncrona — se aqui se
      * desistisse quando ela ainda não existe, o ecrã ficava no primeiro arranque e o teste
-     * morria à espera do "Horário". Por isso espera-se pela linha.
+     * morria à espera do "Horas". Por isso espera-se pela linha.
      */
     private fun garantirContratoConfigurado() {
         val dao = app.database.contratoDao()

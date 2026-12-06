@@ -1,7 +1,7 @@
 package pt.haconnect.predit.ui.navigation
 
 /**
- * Se a barra inferior (Escala · Horário · Turnos · Mais) aparece.
+ * Se a barra inferior (Escala · Horas · Turnos · Mais) aparece.
  *
  * Regra: aparece nas rotas que têm separador na barra — e sai toda enquanto o modo de seleção de
  * dias da Escala está ligado (maqueta «Ausencias», ecrã DEPOIS). Sem a barra o painel da seleção

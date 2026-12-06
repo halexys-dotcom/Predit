@@ -79,7 +79,7 @@ fun HorarioScreen(
     Scaffold(
         modifier = modifier,
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        // 12e A.1 - sem TopAppBar "Horário": o separador inferior já identifica o ecrã e os
+        // 12e A.1 - sem TopAppBar "Horas": o separador inferior já identifica o ecrã e os
         // sub-separadores (Mês / Conferência) ficam no topo, com o mesmo respiro da Escala.
         topBar = {
             Column(
@@ -403,7 +403,7 @@ private fun ConferenciaTabContent(
                         color = MaterialTheme.colorScheme.outline
                     )
                     OutlinedButton(onClick = onIrParaMes) {
-                        Text("Ir para Horário → Mês")
+                        Text("Ir para Horas → Mês")
                     }
                 }
             }

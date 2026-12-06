@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -32,9 +31,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -45,6 +44,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import pt.haconnect.predit.PreditApplication
+import pt.haconnect.predit.R
 import pt.haconnect.predit.data.repository.ContratoRepository
 import pt.haconnect.predit.ui.contrato.ContratoScreen
 import pt.haconnect.predit.ui.escala.AusenciasScreen
@@ -64,11 +64,43 @@ import pt.haconnect.predit.ui.turnos.EditorRotacaoScreen
 import pt.haconnect.predit.ui.turnos.EditorTipoTurnoScreen
 import pt.haconnect.predit.ui.turnos.TurnosScreen
 
-enum class Destino(val rota: String, val titulo: String, val icone: ImageVector) {
-    CALENDARIO("calendario", "Escala", Icons.Default.DateRange),
-    HORARIO("horario", "Horário", Icons.AutoMirrored.Filled.List),
-    TURNOS("turnos", "Turnos", Icons.Default.Refresh),
-    MAIS("mais", "Mais", Icons.Default.MoreVert)
+enum class Destino(val rota: String, val titulo: String) {
+    CALENDARIO("calendario", "Escala"),
+    // O nome visível do 2.º separador é «Horas»; a rota, o destino e o ecrã (HorarioScreen) não
+    // mudaram. O ícone de cada separador vive em [IconeDoDestino].
+    HORARIO("horario", "Horas"),
+    TURNOS("turnos", "Turnos"),
+    MAIS("mais", "Mais")
+}
+
+/**
+ * Ícone de cada separador da barra inferior, com o título como descrição de acessibilidade.
+ *
+ * Os separadores Escala, Turnos e Mais mantêm os `ImageVector` do Material de sempre. O das Horas
+ * passa a ser o relógio de traço da maqueta, num vector drawable (`ic_barra_horas`: 24×24, traço de
+ * 2, pontas e cantos redondos, sem preenchimento) — o `Icon` pinta-o com a cor do tema, tal e qual
+ * como pinta os outros, por isso o traço tem o mesmo peso e a mesma cor selecionada/não selecionada.
+ */
+@Composable
+private fun IconeDoDestino(destino: Destino) {
+    when (destino) {
+        Destino.CALENDARIO -> Icon(
+            Icons.Default.DateRange,
+            contentDescription = destino.titulo
+        )
+        Destino.HORARIO -> Icon(
+            painter = painterResource(R.drawable.ic_barra_horas),
+            contentDescription = destino.titulo
+        )
+        Destino.TURNOS -> Icon(
+            Icons.Default.Refresh,
+            contentDescription = destino.titulo
+        )
+        Destino.MAIS -> Icon(
+            Icons.Default.MoreVert,
+            contentDescription = destino.titulo
+        )
+    }
 }
 
 @Composable
@@ -127,7 +159,7 @@ fun PreditApp() {
                                         restoreState = true
                                     }
                                 },
-                                icon = { Icon(destino.icone, contentDescription = destino.titulo) },
+                                icon = { IconeDoDestino(destino) },
                                 label = {
                                     Text(
                                         text = destino.titulo,
