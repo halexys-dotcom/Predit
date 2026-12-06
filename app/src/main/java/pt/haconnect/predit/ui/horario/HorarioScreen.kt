@@ -15,7 +15,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -108,44 +111,21 @@ fun HorarioScreen(
         ) {
             if (abaSelecionada == 0) {
                 // Aba Mês
-                Row(
+                val nomeMes = uiState.anoMesAtual.month.getDisplayName(TextStyle.FULL, Locale("pt", "PT"))
+                    .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale("pt", "PT")) else it.toString() }
+                CabecalhoPeriodo(
+                    titulo = "$nomeMes ${uiState.anoMesAtual.year}",
+                    descricaoAnterior = "Mês anterior",
+                    descricaoSeguinte = "Mês seguinte",
+                    onAnterior = { viewModel.mesAnterior() },
+                    onSeguinte = { viewModel.mesSeguinte() },
+                    onHoje = { viewModel.irParaHoje() },
+                    // O mesmo respiro que a Conferência: as setas ‹ › caem no mesmo x nos dois
+                    // separadores (o padding da aba Conferência vem do Column que a envolve).
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { viewModel.mesAnterior() }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Mês anterior")
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        val nomeMes = uiState.anoMesAtual.month.getDisplayName(TextStyle.FULL, Locale("pt", "PT"))
-                            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale("pt", "PT")) else it.toString() }
-                        TextoSemQuebra(
-                            texto = "$nomeMes ${uiState.anoMesAtual.year}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        OutlinedButton(
-                            onClick = { viewModel.irParaHoje() },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Hoje", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    IconButton(onClick = { viewModel.mesSeguinte() }) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Mês seguinte")
-                    }
-                }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                )
 
                 if (uiState.linhas.isEmpty()) {
                     Box(
@@ -353,38 +333,17 @@ private fun ConferenciaTabContent(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Header com navegação entre semestres
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onSemestreAnterior) {
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Semestre anterior")
-            }
-
-            TextoSemQuebra(
-                texto = "${semestre}º Semestre $ano",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(
-                    onClick = onHoje,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Hoje", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-
-                IconButton(onClick = onSemestreSeguinte) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Semestre seguinte")
-                }
-            }
-        }
+        // Header com navegação entre semestres — o mesmo composable da aba Mês, para as setas
+        // caírem no mesmo x e o botão "Hoje" ser coerente entre os dois separadores.
+        CabecalhoPeriodo(
+            titulo = "${semestre}º Semestre $ano",
+            descricaoAnterior = "Semestre anterior",
+            descricaoSeguinte = "Semestre seguinte",
+            onAnterior = onSemestreAnterior,
+            onSeguinte = onSemestreSeguinte,
+            onHoje = onHoje,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         if (mesVazio && uiState.estado == EstadoCiclo.ATIVO) {
             Box(
@@ -435,23 +394,38 @@ private fun ConferenciaTabContent(
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        // Duas linhas, sem reticências: em cima o mês (negrito) e o valor principal
+                        // ("real HH:MM") à direita; em baixo a jornada e o que sobra (abate / pago /
+                        // saldo), pela mesma ordem e com os mesmos textos de antes. O cartão cresce
+                        // conforme o conteúdo e, se um valor não couber, quebra em vez de cortar.
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            TextoSemQuebra(
-                                texto = "$nomeMes $ano",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "$nomeMes $ano",
+                                    modifier = Modifier.weight(1f, fill = false),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
 
-                            Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
 
-                            TextoSemQuebra(
-                                texto = "real ${formatarHoraMin(m.realMinutos)}  ·  jornada ${formatarHoraMin(m.jornadaMinutos)}  ·  $detalhe",
+                                Text(
+                                    text = "real ${formatarHoraMin(m.realMinutos)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Text(
+                                text = "jornada ${formatarHoraMin(m.jornadaMinutos)}  ·  $detalhe",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -564,3 +538,142 @@ private fun ConferenciaTabContent(
         }
     }
 }
+
+/**
+ * Ronda 2026-12-05 — cabeçalho de navegação partilhado pelas abas Mês e Conferência.
+ *
+ * Antes cada aba tinha o seu `Row` e o título era um `TextoSemQuebra` **sem peso**: um `Text`
+ * sem `weight` pode pedir toda a largura que existe, por isso o "2º Semestre 2026" desenhava-se
+ * por cima do botão "Hoje" (o "6" encostava ao contorno) e as setas ‹ › dos dois separadores não
+ * caíam no mesmo x. Agora há um só sítio, com três garantias:
+ *  - o título vive num `Box` com `weight(1f)` e 12 dp de folga do lado do botão, por isso nunca
+ *    toca no botão "Hoje" nem nas setas (do lado da seta o próprio `IconButton` já deixa 12 dp
+ *    livres entre a sua borda e o ícone);
+ *  - se o título não couber a `titleMedium`, desce uma passada (`titleSmall`); só se ainda assim
+ *    não couber é que o botão "Hoje" passa a ícone (área de toque de 48 dp e
+ *    `contentDescription = "Hoje"`);
+ *  - o título nunca é cortado com reticências: no limite quebra para a linha seguinte.
+ */
+@Composable
+private fun CabecalhoPeriodo(
+    titulo: String,
+    descricaoAnterior: String,
+    descricaoSeguinte: String,
+    onAnterior: () -> Unit,
+    onSeguinte: () -> Unit,
+    onHoje: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val densidade = LocalDensity.current
+    val medidor = rememberTextMeasurer()
+    val estiloTitulo = MaterialTheme.typography.titleMedium
+    val estiloTituloPequeno = MaterialTheme.typography.titleSmall
+    val estiloHoje = MaterialTheme.typography.labelMedium
+
+    BoxWithConstraints(modifier = modifier) {
+        // Larguras em px: o que é fixo (setas, folga, botão) desconta-se do espaço da linha e o
+        // que sobra é o que o título pode usar. A conta é feita com o texto medido a sério, com a
+        // letra do sistema (`rememberTextMeasurer` já aplica o fontScale), em vez de tentar
+        // adivinhar quantos caracteres cabem.
+        val larguraTituloGrande = medidor.measure(
+            text = titulo,
+            style = estiloTitulo.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            softWrap = false
+        ).size.width
+        val larguraTituloPequeno = medidor.measure(
+            text = titulo,
+            style = estiloTituloPequeno.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            softWrap = false
+        ).size.width
+        val larguraTextoHoje = medidor.measure(
+            text = "Hoje",
+            style = estiloHoje,
+            maxLines = 1,
+            softWrap = false
+        ).size.width
+
+        val folgaPx = with(densidade) { FOLGA_HOJE.roundToPx() }
+        val setasPx = with(densidade) { (TOQUE_CABECALHO * 2).roundToPx() }
+        val botaoComTextoPx = maxOf(
+            with(densidade) { LARGURA_MINIMA_BOTAO_HOJE.roundToPx() },
+            with(densidade) { RESPIRO_BOTAO_HOJE.roundToPx() } + larguraTextoHoje
+        )
+        val botaoComoIconePx = with(densidade) { TOQUE_CABECALHO.roundToPx() }
+
+        val disponivelComTextoPx = constraints.maxWidth - setasPx - folgaPx - botaoComTextoPx
+        val disponivelComIconePx = constraints.maxWidth - setasPx - folgaPx - botaoComoIconePx
+
+        val (estiloEscolhido, hojeSoIcone) = when {
+            larguraTituloGrande <= disponivelComTextoPx -> estiloTitulo to false
+            larguraTituloPequeno <= disponivelComTextoPx -> estiloTituloPequeno to false
+            larguraTituloPequeno <= disponivelComIconePx -> estiloTituloPequeno to true
+            // Último recurso: fica o texto pequeno com o "Hoje" em ícone e o título quebra em duas
+            // linhas — nunca é cortado.
+            else -> estiloTituloPequeno to true
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onAnterior) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = descricaoAnterior)
+            }
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    // Folga garantida do lado do botão: o IconButton da seta já tem 12 dp livres
+                    // entre a sua borda e o ícone, por isso só o lado direito precisa do respiro.
+                    .padding(end = FOLGA_HOJE),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = titulo,
+                    style = estiloEscolhido,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    softWrap = true
+                )
+            }
+
+            if (hojeSoIcone) {
+                IconButton(
+                    onClick = onHoje,
+                    modifier = Modifier.size(TOQUE_CABECALHO)
+                ) {
+                    Icon(Icons.Default.DateRange, contentDescription = "Hoje", modifier = Modifier.size(20.dp))
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onHoje,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Icon(Icons.Default.DateRange, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text("Hoje", style = estiloHoje, maxLines = 1, softWrap = false)
+                }
+            }
+
+            IconButton(onClick = onSeguinte) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = descricaoSeguinte)
+            }
+        }
+    }
+}
+
+/** Folga horizontal mínima entre o título e o botão "Hoje" (12 dp). */
+private val FOLGA_HOJE = 12.dp
+
+/** Área de toque das setas e do "Hoje" quando passa a ícone: 48 dp. */
+private val TOQUE_CABECALHO = 48.dp
+
+/** Largura mínima do OutlinedButton (o mínimo do Material para um botão). */
+private val LARGURA_MINIMA_BOTAO_HOJE = 58.dp
+
+/** 6 + 16 + 2 + 6 dp: o que o botão "Hoje" gasta além da largura do próprio texto. */
+private val RESPIRO_BOTAO_HOJE = 30.dp
+
