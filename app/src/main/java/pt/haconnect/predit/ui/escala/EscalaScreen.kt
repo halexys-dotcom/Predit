@@ -572,7 +572,8 @@ fun EscalaScreen(
                         // Fase 5, ronda 10 — a hora voltou a ser uma linha por baixo do chip, e a
                         // altura natural mínima da célula é a do pior caso (o dia com hora): o
                         // padding de 2 dp de cima, o número, os 2 dp antes do chip, o chip de 22 dp,
-                        // o vão de 2,5 dp, a linha da hora e os 2 dp de baixo. As linhas da grelha
+                        // o vão de 7,5 dp entre o chip e a hora ([ESPACO_ENTRE_CHIP_E_HORA]), a
+                        // linha da hora e os 2 dp de baixo. As linhas da grelha
                         // nunca descem abaixo dela: se a área não der (ou a letra do sistema estiver
                         // em "Maior"), o mês desliza — o `precisaDeslizar` vê esta mesma altura e
                         // liga o deslize — em vez de cortar a hora.
@@ -656,6 +657,7 @@ fun EscalaScreen(
                                                     alturaDoNumero = alturaDoNumero,
                                                     estiloDaLinhaDaHora = estiloDaHoraNaCelula,
                                                     alturaDaLinhaDaHora = alturaDaLinhaDaHora,
+                                                    alturaDaCelula = alturaDaLinha,
                                                     onClick = {
                                                         if (modoSelecao) {
                                                             // No modo de seleção o toque junta ou tira o
@@ -1249,10 +1251,13 @@ private val CORPO_DA_HORA = 11.sp
 private val CORPO_MINIMO_DA_HORA = 7.sp
 
 /**
- * Vão entre o chip e a linha da hora (fase 5, rondas 7 e 10 — o da ronda 8): 2,5 dp. Só existe nos
- * dias que têm hora; nos outros não se reserva espaço nenhum.
+ * Vão entre o chip e a linha da hora (fase 5, rondas 7 e 10 — o da ronda 8, agora mais afastado): 7,5
+ * dp. São os 2,5 dp de sempre mais 5 dp, para a hora não ficar colada ao fundo do chip. É o mesmo vão
+ * em todos os meses (4, 5 e 6 semanas) e em todos os dias que têm hora, feriados incluídos — o que
+ * muda de mês para mês é só a altura da célula, que continua a ser a da grelha. Só existe nos dias
+ * que têm hora; nos outros não se reserva espaço nenhum.
  */
-private val ESPACO_ENTRE_CHIP_E_HORA = 2.5.dp
+private val ESPACO_ENTRE_CHIP_E_HORA = 7.5.dp
 
 /** Marca estável da linha da hora na célula, para os testes de UI a encontrarem. */
 private const val TAG_DA_HORA_NA_CELULA = "hora-celula-dia"
@@ -1460,6 +1465,7 @@ private fun CelulaDiaCalendario(
     alturaDoNumero: Dp,
     estiloDaLinhaDaHora: TextStyle,
     alturaDaLinhaDaHora: Dp,
+    alturaDaCelula: Dp,
     modifier: Modifier = Modifier
 ) {
     val alpha = if (dia.pertenceAoMesAtual) 1f else 0.38f
@@ -1502,14 +1508,23 @@ private fun CelulaDiaCalendario(
     }
     // Fase 5, rondas 6 e 10 — a célula volta a ter a altura da grelha (a área a dividir pelas semanas),
     // mas o realce do dia escolhido não a acompanha: fica só da altura do conteúdo (número + chip de
-    // 22 dp + vão de 2,5 dp + linha da hora + 6 dp), senão o contorno de 2 dp esticado lia-se como
+    // 22 dp + vão de 7,5 dp + linha da hora + 6 dp), senão o contorno de 2 dp esticado lia-se como
     // uma barra vertical comprida. As faixas de feriado e de "hoje" continuam a encher a célula, como
     // na ronda 4.
     val cantosDaCelula = RoundedCornerShape(8.dp)
-    val alturaDoRealce = 2.dp + alturaDoNumero +
+    val alturaDoConteudoDoRealce = 2.dp + alturaDoNumero +
         (if (tipoChip != null) 2.dp + ALTURA_CHIP else 0.dp) +
         (if (horaDoDia != null) ESPACO_ENTRE_CHIP_E_HORA + alturaDaLinhaDaHora else 0.dp) +
         FOLGA_DO_CONTEUDO
+    // Nos meses de 6 semanas a célula é mais baixa do que o conteúdo mais a margem de 6 dp: aí o
+    // realce encolhe até à altura da célula, para o contorno de 2 dp nunca ficar fora dela (nem
+    // cortado pela `Surface`). Nos meses de 4 e 5 semanas o conteúdo mais a margem cabe na célula e
+    // o realce fica exatamente como sempre foi, a abraçar o chip e a hora.
+    val alturaDoRealce = if (alturaDaCelula > 0.dp) {
+        alturaDoConteudoDoRealce.coerceAtMost(alturaDaCelula)
+    } else {
+        alturaDoConteudoDoRealce
+    }
     // O par da maqueta é fundo azul-marinho escuro + contorno azul claro. O `primaryContainer` do
     // tema dinâmico deste telemóvel é um azul *claro*: usado como fundo, engolia o contorno (que é
     // o `primary`, da mesma família) e o número do dia. O equivalente do tema que dá o fundo escuro
@@ -1572,7 +1587,7 @@ private fun CelulaDiaCalendario(
                     val textoChip = textoPosto ?: tipoChip.abreviatura
                     Spacer(modifier = Modifier.height(2.dp))
                     // Fase 5, ronda 10 — o chip de uma linha de sempre (22 dp) e, quando o dia tem
-                    // hora de entrada, a linha da hora por baixo dele: 2,5 dp de vão, centrada, da
+                    // hora de entrada, a linha da hora por baixo dele: 7,5 dp de vão, centrada, da
                     // cor do número do dia e com o auto-encolher de sempre. Sem hora não se reserva
                     // espaço nenhum.
                     ChipDiaCalendario(
