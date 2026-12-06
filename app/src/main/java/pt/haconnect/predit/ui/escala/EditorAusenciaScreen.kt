@@ -344,11 +344,15 @@ fun EditorAusenciaScreen(
                 val numDiasConsumidos = diasConsumidos(inicioEpoch, fimEpoch, feriados)
                 // A conta "dias com turno na escala" vive no domínio (diasComTurnoNaEscala), para o
                 // painel de seleção da Escala dizer exatamente o mesmo número que este editor.
+                // Com férias escolhidas os fins de semana ficam de fora: o calendário mostrado por
+                // baixo já os põe a folga, e as férias não os gastam (ver aplicarAusencias e
+                // diasConsumidos). Uma baixa substitui o fim de semana como qualquer outro dia.
                 val numDiasComTurnoEscala = diasComTurnoNaEscala(
                     epochDays = (inicioEpoch..fimEpoch).toList(),
                     aplicacoes = aplicacoesVigentes,
                     categoriasPorTipo = categoriasPorTipo,
-                    feriados = feriados
+                    feriados = feriados,
+                    ignorarFimDeSemana = tipoSelecionado?.categoria == CategoriaTurno.FERIAS
                 )
 
                 Surface(

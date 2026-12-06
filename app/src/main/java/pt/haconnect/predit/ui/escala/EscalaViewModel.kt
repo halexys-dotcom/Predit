@@ -18,8 +18,7 @@ import pt.haconnect.predit.domain.calc.TIPO_ESCALA_ROTACAO
 import pt.haconnect.predit.domain.calc.Troco
 import pt.haconnect.predit.domain.calc.aplicarAusencias
 import pt.haconnect.predit.domain.calc.diasProjetadosPara
-import pt.haconnect.predit.domain.calc.feriadoMunicipal
-import pt.haconnect.predit.domain.calc.feriadosNacionais
+import pt.haconnect.predit.domain.calc.feriadosParaIntervalo
 import pt.haconnect.predit.domain.calc.horaDeEntradaNaCelula
 import pt.haconnect.predit.domain.calc.minutosDoDiaNaEscala
 import pt.haconnect.predit.domain.calc.temEscalaAplicada
@@ -166,12 +165,20 @@ class EscalaViewModel(
 
         val hoje = LocalDate.now()
 
-        // Feriados do ano visível: nacionais + o municipal do contrato (Fase 12b).
+        // Feriados de todos os anos que a grelha atravessa: nacionais + o municipal do contrato
+        // (Fase 12b). A grelha mostra os dias do mês anterior e do seguinte, por isso em dezembro
+        // chega a janeiro e em janeiro vem de dezembro — com os feriados do ano visível só, o 1 de
+        // janeiro aparecia sem o destaque de feriado na grelha de dezembro. A união vive em
+        // feriadosParaIntervalo (domínio), testável à parte.
         // O município e o contrato são fixos — buscá-los por mês visível é barato.
-        val feriadosDoAno = feriadosNacionais(mes.year).toMutableSet()
-        contrato?.municipioId
+        val feriadoDoMunicipio = contrato?.municipioId
             ?.let { municipioRepository.obterPorId(it) }
-            ?.let { m -> feriadoMunicipal(mes.year, m.feriadoDia, m.feriadoMes)?.let { feriadosDoAno.add(it) } }
+        val feriadosDaGrelha = feriadosParaIntervalo(
+            inicio = inicioGrelha,
+            fim = fimGrelha,
+            municipioFeriadoDia = feriadoDoMunicipio?.feriadoDia ?: 0,
+            municipioFeriadoMes = feriadoDoMunicipio?.feriadoMes ?: 0
+        )
 
         val diasProjetados = diasProjetadosPara(
             tipoEscala = tipoEscala,
@@ -220,7 +227,7 @@ class EscalaViewModel(
                     data = curr,
                     pertenceAoMesAtual = curr.year == mes.year && curr.month == mes.month,
                     ehHoje = curr == hoje,
-                    ehFeriado = curr.toEpochDay() in feriadosDoAno,
+                    ehFeriado = curr.toEpochDay() in feriadosDaGrelha,
                     tipoTurnoProjetado = tipoProjetado,
                     ausenciaBruta = ausenciaBruta,
                     ausenciaEfetiva = ausenciaEfetiva,

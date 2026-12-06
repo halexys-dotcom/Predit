@@ -75,6 +75,21 @@ fun textoDiasComAusencia(numDias: Int): String =
     else "$numDias já têm ausência e ficam de fora"
 
 /**
+ * "2 ao fim de semana: as férias não os gastam" — a nota secundária do painel de seleção quando
+ * a seleção apanha dias de trabalho que caem a sábado ou domingo.
+ *
+ * É o que explica a diferença entre o número do painel ("3 com turno na escala") e o que as
+ * férias vão realmente gastar: uma ausência de férias num fim de semana passa o dia a folga
+ * efetiva e não consome dias ([diasConsumidos] também não os conta). Só se escreve quando há
+ * pelo menos um — com zero não há nada a explicar e a linha não aparece.
+ */
+fun textoFimDeSemanaDaSelecao(diasNoFimDeSemana: Int): String? = when {
+    diasNoFimDeSemana <= 0 -> null
+    diasNoFimDeSemana == 1 -> "1 ao fim de semana: as férias não o gastam"
+    else -> "$diasNoFimDeSemana ao fim de semana: as férias não os gastam"
+}
+
+/**
  * As datas escolhidas por extenso, em português, do mais curto que se leia bem:
  *
  * - 1 dia → "15 de dezembro";
