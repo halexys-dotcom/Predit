@@ -12,16 +12,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,8 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -44,7 +33,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import pt.haconnect.predit.PreditApplication
-import pt.haconnect.predit.R
 import pt.haconnect.predit.data.repository.ContratoRepository
 import pt.haconnect.predit.ui.contrato.ContratoScreen
 import pt.haconnect.predit.ui.escala.AusenciasScreen
@@ -67,40 +55,10 @@ import pt.haconnect.predit.ui.turnos.TurnosScreen
 enum class Destino(val rota: String, val titulo: String) {
     CALENDARIO("calendario", "Escala"),
     // O nome visível do 2.º separador é «Horas»; a rota, o destino e o ecrã (HorarioScreen) não
-    // mudaram. O ícone de cada separador vive em [IconeDoDestino].
+    // mudaram. O ícone de cada separador vive em BarraInferiorPredit.kt, com a própria barra.
     HORARIO("horario", "Horas"),
     TURNOS("turnos", "Turnos"),
     MAIS("mais", "Mais")
-}
-
-/**
- * Ícone de cada separador da barra inferior, com o título como descrição de acessibilidade.
- *
- * Os separadores Escala, Turnos e Mais mantêm os `ImageVector` do Material de sempre. O das Horas
- * passa a ser o relógio de traço da maqueta, num vector drawable (`ic_barra_horas`: 24×24, traço de
- * 2, pontas e cantos redondos, sem preenchimento) — o `Icon` pinta-o com a cor do tema, tal e qual
- * como pinta os outros, por isso o traço tem o mesmo peso e a mesma cor selecionada/não selecionada.
- */
-@Composable
-private fun IconeDoDestino(destino: Destino) {
-    when (destino) {
-        Destino.CALENDARIO -> Icon(
-            Icons.Default.DateRange,
-            contentDescription = destino.titulo
-        )
-        Destino.HORARIO -> Icon(
-            painter = painterResource(R.drawable.ic_barra_horas),
-            contentDescription = destino.titulo
-        )
-        Destino.TURNOS -> Icon(
-            Icons.Default.Refresh,
-            contentDescription = destino.titulo
-        )
-        Destino.MAIS -> Icon(
-            Icons.Default.MoreVert,
-            contentDescription = destino.titulo
-        )
-    }
 }
 
 @Composable
@@ -146,32 +104,20 @@ fun PreditApp() {
                     exit = fadeOut(tween(180)) +
                         shrinkVertically(shrinkTowards = Alignment.Bottom, animationSpec = tween(180))
                 ) {
-                    NavigationBar {
-                        Destino.entries.forEach { destino ->
-                            NavigationBarItem(
-                                selected = rotaAtual == destino.rota,
-                                onClick = {
-                                    navController.navigate(destino.rota) {
-                                        popUpTo(navController.graph.findStartDestination().id) {
-                                            saveState = true
-                                        }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = { IconeDoDestino(destino) },
-                                label = {
-                                    Text(
-                                        text = destino.titulo,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Visible,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                    // A barra é nossa (BarraInferiorPredit): o NavigationBar do Material tem a
+                    // altura fixa nos 80 dp. O mesmo aspeto, 16 dp mais baixo.
+                    BarraInferiorPredit(
+                        destinoSelecionado = Destino.entries.firstOrNull { it.rota == rotaAtual },
+                        onSelecionar = { destino ->
+                            navController.navigate(destino.rota) {
+                                popUpTo(navController.graph.findStartDestination().id) {
+                                    saveState = true
                                 }
-                            )
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
-                    }
+                    )
                 }
             }
         ) { padding ->
