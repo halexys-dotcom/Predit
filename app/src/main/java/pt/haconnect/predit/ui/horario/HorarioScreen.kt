@@ -325,7 +325,10 @@ private fun ConferenciaTabContent(
     onIrParaMes: () -> Unit
 ) {
     val (ano, semestre) = uiState.anoMesSelecionado
-    val mesVazio = uiState.meses.all { it.realMinutos == 0 }
+    // Uma decisão só para o ecrã: sem meses com horas reais não há mensagem nem números — ficam a
+    // mensagem "Sem registos neste semestre" e o atalho para o Mês, centrados no espaço livre.
+    // (Antes o painel de totais desenhava-se à mesma e mostrava −1039:54 de saldo contra zero horas.)
+    val semRegistos = conferenciaSemRegistos(uiState.meses, uiState.estado)
 
     Column(
         modifier = Modifier
@@ -345,7 +348,7 @@ private fun ConferenciaTabContent(
             modifier = Modifier.fillMaxWidth()
         )
 
-        if (mesVazio && uiState.estado == EstadoCiclo.ATIVO) {
+        if (semRegistos) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -458,82 +461,98 @@ private fun ConferenciaTabContent(
             )
         }
 
-        // Rodapé Ciclo
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
+        // Rodapé Ciclo — só quando o semestre tem horas: num semestre sem registos não há nada para
+        // somar (ver conferenciaSemRegistos, que é a mesma decisão da mensagem vazia).
+        if (!semRegistos) {
+            PainelTotaisCiclo(uiState)
+        }
+    }
+}
+
+/**
+ * Ronda 2026-12-05 — o painel de totais do ciclo (Real total · Jornada ciclo · Extras pagos ·
+ * Saldo final), extraído do `ConferenciaTabContent` para ter um dono só.
+ *
+ * Quem desenha decide se ele aparece: um semestre sem nenhum mês com horas reais não o mostra
+ * ([conferenciaSemRegistos]) — os números não mudam, só deixam de aparecer quando não há nada de
+ * onde saiam. A conta é a de sempre, lida do [ConferenciaUiState].
+ */
+@Composable
+private fun PainelTotaisCiclo(uiState: ConferenciaUiState) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Real total", style = MaterialTheme.typography.bodyMedium)
-                    Text(formatarHoraMin(uiState.realTotalMinutos), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Jornada ciclo", style = MaterialTheme.typography.bodyMedium)
-                    Text(formatarHoraMin(uiState.jornadaTotalMinutos), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Extras pagos", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = "+${formatarHoraMin(uiState.extrasPagosTotalMinutos)}",
-                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("Saldo final", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                        if (uiState.estado == EstadoCiclo.FECHADO && uiState.dataFecho != null && uiState.saldoFinalMinutos < 0) {
-                            val dfFecho = DateTimeFormatter.ofPattern("dd/MM/yyyy")
-                            val dtFechoStr = Instant.ofEpochMilli(uiState.dataFecho)
-                                .atZone(ZoneId.systemDefault())
-                                .toLocalDate()
-                                .format(dfFecho)
-                            Text(
-                                text = "(limpo em $dtFechoStr)",
-                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        } else if (uiState.estado == EstadoCiclo.ATIVO && uiState.saldoFinalMinutos < 0) {
-                            Text(
-                                text = "(provisório)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
+                Text("Real total", style = MaterialTheme.typography.bodyMedium)
+                Text(formatarHoraMin(uiState.realTotalMinutos), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Jornada ciclo", style = MaterialTheme.typography.bodyMedium)
+                Text(formatarHoraMin(uiState.jornadaTotalMinutos), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Extras pagos", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = "+${formatarHoraMin(uiState.extrasPagosTotalMinutos)}",
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Saldo final", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                    if (uiState.estado == EstadoCiclo.FECHADO && uiState.dataFecho != null && uiState.saldoFinalMinutos < 0) {
+                        val dfFecho = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+                        val dtFechoStr = Instant.ofEpochMilli(uiState.dataFecho)
+                            .atZone(ZoneId.systemDefault())
+                            .toLocalDate()
+                            .format(dfFecho)
+                        Text(
+                            text = "(limpo em $dtFechoStr)",
+                            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                    } else if (uiState.estado == EstadoCiclo.ATIVO && uiState.saldoFinalMinutos < 0) {
+                        Text(
+                            text = "(provisório)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
                     }
-                    val txtSaldo = if (uiState.saldoFinalMinutos < 0) {
-                        "−${formatarHoraMin(abs(uiState.saldoFinalMinutos))}"
-                    } else {
-                        "00:00"
-                    }
-                    Text(
-                        text = txtSaldo,
-                        maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
+                val txtSaldo = if (uiState.saldoFinalMinutos < 0) {
+                    "−${formatarHoraMin(abs(uiState.saldoFinalMinutos))}"
+                } else {
+                    "00:00"
+                }
+                Text(
+                    text = txtSaldo,
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

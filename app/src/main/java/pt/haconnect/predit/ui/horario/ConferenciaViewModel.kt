@@ -167,3 +167,25 @@ class ConferenciaViewModel(
         }
     }
 }
+
+/**
+ * O semestre visível não tem nada para conferir? (2026-12-05)
+ *
+ * Um ciclo sem um único mês com horas reais não tem conta nenhuma para mostrar. O painel de totais
+ * desenhava-se à mesma e mentia: **Real total 00:00**, **Jornada ciclo 1039:54**, **Extras pagos
+ * +00:00** e **Saldo final −1039:54 (provisório)** — a jornada do ciclo inteira contra zero horas
+ * registadas, um défice que não corresponde a nada que tenha acontecido (o caso que a trouxe:
+ * "1º Semestre 2027", ainda por começar). O saldo de um ciclo só faz sentido quando há horas dele.
+ *
+ * É a mesma decisão que decide a mensagem "Sem registos neste semestre" e o painel de totais, para
+ * não haver um caso em que a mensagem aparece e os números também. As duas leituras saem daqui e de
+ * mais nenhum sítio.
+ *
+ * Um ciclo **fechado** mostra sempre os totais, mesmo com os meses a zero: aí os números são o
+ * registo histórico do fecho (`CicloJornada`), não uma projeção do que falta cumprir.
+ *
+ * Função pura para o teste poder fixar a regra sem base de dados nem repositórios — como
+ * [mostrarSubsidioFerias].
+ */
+internal fun conferenciaSemRegistos(meses: List<MesCalculado>, estado: EstadoCiclo): Boolean =
+    estado == EstadoCiclo.ATIVO && meses.all { it.realMinutos == 0 }
