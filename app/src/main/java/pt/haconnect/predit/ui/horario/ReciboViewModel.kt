@@ -35,6 +35,8 @@ import pt.haconnect.predit.domain.calc.projecaoParaEstimativa
 import pt.haconnect.predit.domain.calc.temFeriadoNoMes
 import pt.haconnect.predit.domain.calc.temFeriasNoMesOuSeguinte
 import pt.haconnect.predit.domain.calc.valorHoraMil
+import pt.haconnect.predit.domain.importacao.AVISO_SEM_DATA_FECHO
+import pt.haconnect.predit.domain.importacao.AVISO_SEM_IRS_RETIDO
 import pt.haconnect.predit.domain.importacao.LinhaReciboImportada
 import pt.haconnect.predit.domain.importacao.ReciboImportado
 import pt.haconnect.predit.domain.importacao.ehRubricaDeDesconto
@@ -403,6 +405,59 @@ internal fun cabecalhoAlterado(
 }
 
 /**
+ * O cabeçalho editado do mês: data de fecho, IRS retido no ano e nota.
+ *
+ * `null` em cada campo quer dizer "não tocado": o ecrã mostra então o que está gravado (ou o fim
+ * do mês, na data) — ver [ReciboUiState.dataFechoTexto] e [ReciboUiState.irsRetidoAnoTexto].
+ * Deixa de ser privado do ViewModel para [cabecalhoDaImportacao] poder ser testada sem Android.
+ */
+internal data class CabecalhoEditado(
+    val dataFechoTexto: String? = null,
+    val irsRetidoAnoTexto: String? = null,
+    val nota: String? = null
+)
+
+/**
+ * 2026-12-05: o cabeçalho que uma importação escreve no mês.
+ *
+ * O IRS retido no ano e a data de fecho vêm no cabeçalho do recibo e o parser já os lia — mas
+ * `aplicarReciboImportado` só escrevia as rubricas, e o ecrã mostrava o IRS a 0,00 e a data de
+ * fecho no fim do mês. O Hugo tinha de os escrever à mão de cada vez que importava.
+ *
+ * A regra é a das rubricas (2026-11-21, "o PDF é a verdade do mês"): reimportar o recibo do mês
+ * substitui o que lá estiver, e uma edição feita **depois** da importação manda no campo até à
+ * importação seguinte. O que **não** se toca é o que o recibo não trouxe:
+ *
+ * - sem "IRS Retido" legível o parser deixa 0 e avisa ([AVISO_SEM_IRS_RETIDO]) — esse 0 não é um
+ *   0,00 do recibo e não pode apagar o valor que lá está (janeiro tem 0,00 a sério e aplica-se);
+ * - sem "Data Fecho" legível `dataFecho` é `null` ([AVISO_SEM_DATA_FECHO]) e o campo fica como
+ *   estava;
+ * - a nota é do utilizador — o recibo não a tem — e sobrevive sempre à importação.
+ *
+ * Função pura para o teste fixar a regra sem base de dados, como [valoresDaImportacao].
+ */
+internal fun cabecalhoDaImportacao(
+    recibo: ReciboImportado,
+    cabecalhoAtual: CabecalhoEditado
+): CabecalhoEditado {
+    val irsLido = AVISO_SEM_IRS_RETIDO !in recibo.avisos
+    val dataLida = recibo.dataFecho != null && AVISO_SEM_DATA_FECHO !in recibo.avisos
+    return CabecalhoEditado(
+        dataFechoTexto = if (dataLida) {
+            LocalDate.ofEpochDay(recibo.dataFecho!!).format(FORMATO_DATA)
+        } else {
+            cabecalhoAtual.dataFechoTexto
+        },
+        irsRetidoAnoTexto = if (irsLido) {
+            textoDe(recibo.irsRetidoAno)
+        } else {
+            cabecalhoAtual.irsRetidoAnoTexto
+        },
+        nota = cabecalhoAtual.nota
+    )
+}
+
+/**
  * Um recibo detetado no PDF, para o seletor (Fase 27d). Sem códigos nem valores — só o mês
  * de referência e a data de fecho, quando o recibo a traz.
  */
@@ -561,13 +616,6 @@ class ReciboViewModel(
     /** O que está escrito num campo: o texto tal como o utilizador o deixou e o último
      *  valor que dele se conseguiu ler (null enquanto nunca foi válido). */
     private data class Edicao(val texto: String, val valor: Long?)
-
-    /** Cabeçalho editado do mês (data de fecho, IRS retido no ano, nota). */
-    private data class CabecalhoEditado(
-        val dataFechoTexto: String? = null,
-        val irsRetidoAnoTexto: String? = null,
-        val nota: String? = null
-    )
 
     private data class Cabecalho(
         val anoMes: YearMonth,
@@ -1209,6 +1257,13 @@ class ReciboViewModel(
                 doMes[rubricaId] = Edicao(textoDe(valorFinal), valorFinal)
             }
             atual + (anoMes to doMes)
+        }
+
+        // 2026-12-05: o resto do cabeçalho do recibo — o IRS retido no ano e a data de fecho — que
+        // até aqui ficava por importar e o Hugo tinha de escrever à mão. A nota é do utilizador e
+        // fica; um valor que o recibo não trouxe também (ver cabecalhoDaImportacao).
+        _cabecalhoEditado.update { atual ->
+            atual + (anoMes to cabecalhoDaImportacao(recibo, atual[anoMes] ?: CabecalhoEditado()))
         }
 
         val mes = recibo.mesReferencia?.let { formatarAnoMes(it) } ?: "mês desconhecido"

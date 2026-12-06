@@ -9,6 +9,23 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
+ * Aviso de que o "Data Fecho" do cabeçalho não deu uma data legível.
+ *
+ * 2026-12-05: o parser devolve `null` nesse caso — não há 0 a inventar — mas quem aplica o recibo
+ * ao mês precisa de distinguir "não lido" de "lido a 31/12/2026", e é por este aviso que o faz.
+ * A constante vive aqui para o parser e o ViewModel não divergirem no texto.
+ */
+const val AVISO_SEM_DATA_FECHO = "Cabeçalho sem \"Data Fecho\" legível"
+
+/**
+ * Aviso de que o "IRS Retido" do cabeçalho não deu um valor legível.
+ *
+ * O campo `irsRetidoAno` do recibo não é nulo (não há Long? a atravessar as camadas): sem valor
+ * legível fica a 0, e é este aviso que diz que esse 0 é "não lido", não um 0,00 do recibo.
+ */
+const val AVISO_SEM_IRS_RETIDO = "Cabeçalho sem \"IRS Retido\" legível: valor não importado"
+
+/**
  * Uma linha de rubrica lida de um recibo em PDF.
  * Dinheiro em unidades de 1/10000 € (ver domain/model/Dinheiro.kt).
  */
@@ -141,7 +158,7 @@ private fun parsePagina(
         ?.texto?.trim()
     val dataFecho = valorDe(blocos, "Data Fecho", yCabecalho) { parseData(it) != null }
         ?.texto?.let { parseData(it) }
-    if (dataFecho == null) avisos.add("Cabeçalho sem \"Data Fecho\" legível")
+    if (dataFecho == null) avisos.add(AVISO_SEM_DATA_FECHO)
 
     val vencimentoBase = valorDe(blocos, "Vencimento", yCabecalho) { dinheiroDe(it) != null }
         ?.texto?.let { dinheiroDe(it) } ?: 0L
@@ -159,7 +176,7 @@ private fun parsePagina(
     val irsRetidoAno = valorDe(blocos, "IRS Retido", null) { dinheiroDe(it) != null }
         ?.texto?.let { dinheiroDe(it) }
     if (irsRetidoAno == null) {
-        avisos.add("Cabeçalho sem \"IRS Retido\" legível: valor não importado")
+        avisos.add(AVISO_SEM_IRS_RETIDO)
     }
 
     // O mês vem do "Período" (o nome do mês) com o ano da data de fecho — e não da data
