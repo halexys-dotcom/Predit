@@ -120,6 +120,18 @@ class EstimadorReciboTest {
         ativo = true
     )
 
+    private val tipoFolga = TipoTurno(
+        id = 5,
+        nome = "Folga",
+        abreviatura = "F",
+        cor = 0xFF1ABC9CL,
+        inicioMin = 0,
+        fimMin = 0,
+        pausaMin = 0,
+        categoria = CategoriaTurno.FOLGA,
+        ativo = true
+    )
+
     /**
      * Dias reais trabalhados do mês — `quantos` dias de trabalho a partir do dia 1, com o
      * horário indicado, saltando os feriados nacionais: ninguém regista horas num dia que a
@@ -419,6 +431,49 @@ class EstimadorReciboTest {
         // 1 170,97 EUR cai no 4. escalao da tabela I: 21,20% - 158,18 - 2 x 21,43 = 47,21 EUR.
         assertEquals(472_057L, est.valor("D02"))
         assertEquals(113_798L, est.valor("D04"))        // 1% do VENC = 11,38 EUR
+    }
+
+    /**
+     * T62 (ronda 3.0) — caracterização, sem tocar em nenhuma regra: a troca de folga voltou a
+     * poder marcar-se (ver tiposAusenciaOferecidos), e o recibo já a tratava como qualquer outra
+     * ausência registada:
+     * - corta dias úteis do subsídio (8.3), exatamente como as férias e a baixa — é a regra
+     *   "qualquer ausência registada conta como dia útil coberto" (diasUteisDeAusencia);
+     * - NÃO corta o VENC, porque só a baixa corta (dentroDeBaixa). A mesma data marcada como baixa
+     *   corta, e é essa a diferença que o teste fixa.
+     *
+     * 12/08/2026 é uma quarta-feira: um dia útil dentro dos 22 projetados do mês.
+     */
+    @Test
+    fun `T62 - folga num dia util corta um dia de subsidio e nao corta o vencimento`() {
+        val agosto = YearMonth.of(2026, 8)
+        val dia12 = agosto.atDay(12).toEpochDay()
+
+        fun estimativaCom(tipoTurnoId: Long) = estimarRecibo(
+            contexto(
+                agosto,
+                dias(agosto, 22),
+                projecao = projecaoDe(agosto),
+                ausencias = listOf(
+                    Ausencia(
+                        id = 3,
+                        tipoTurnoId = tipoTurnoId,
+                        dataInicio = dia12,
+                        dataFim = dia12
+                    )
+                )
+            ).copy(tiposTurno = listOf(tipoTrabalho, tipoFerias, tipoBaixa, tipoFolga))
+        )
+
+        val comFolga = estimativaCom(5)   // FOLGA
+        val comBaixa = estimativaCom(4)   // BAIXA
+
+        // Um dia útil coberto: (22 − 1) × 7,85 € = 164,85 €.
+        assertEquals(1_648_500L, comFolga.valor("SUP_ALIM"))
+
+        // A folga não corta o vencimento; a baixa, no mesmo dia, corta.
+        assertEquals(11_379_800L, comFolga.valor("VENC"))
+        assertTrue(comBaixa.valor("VENC") < comFolga.valor("VENC"))
     }
 
     /**
