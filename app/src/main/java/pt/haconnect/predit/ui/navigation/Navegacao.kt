@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -138,7 +139,18 @@ fun PreditApp() {
             NavHost(
                 navController = navController,
                 startDestination = Destino.CALENDARIO.rota,
-                modifier = Modifier.padding(paddingDoConteudo)
+                // Ronda 2026-12-05: o `padding` de cima já desconta a barra de estado (e o de
+                // baixo a barra inferior ou a barra de gestos), mas as barras de título de cada
+                // ecrã (`TopAppBar` aplica `TopAppBarDefaults.windowInsets` por dentro) e os
+                // `statusBarsPadding()` dos separadores Horas e Turnos voltavam a somar o mesmo
+                // inset: daí o vazio da altura da barra de estado entre o sistema e o título, que
+                // empurrava o título para o meio do ecrã. Consumir aqui os valores já aplicados
+                // resolve o problema num só sítio (e o mesmo vale ao fundo): quem lê os insets
+                // depois deste ponto vê zero no que já foi descontado. A Escala e o Mais, que não
+                // aplicam inset nenhum por dentro, ficam exactamente como estavam.
+                modifier = Modifier
+                    .padding(paddingDoConteudo)
+                    .consumeWindowInsets(paddingDoConteudo)
             ) {
                 composable(Destino.CALENDARIO.rota) {
                     EscalaScreen(
