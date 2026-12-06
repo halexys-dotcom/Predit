@@ -97,7 +97,7 @@ class HoraNaCelulaTest {
         assertEquals(
             "12:00",
             horaDeEntradaNaCelula(
-                tipoEfetivo = turno(780, fimMin = 1260),
+                tipoChip = turno(780, fimMin = 1260),
                 diaReal = registo(720, 1200)
             )
         )
@@ -137,7 +137,7 @@ class HoraNaCelulaTest {
         assertEquals(
             "12:00",
             horaDeEntradaNaCelula(
-                tipoEfetivo = turno(780),
+                tipoChip = turno(780),
                 diaReal = registo(720, 1200, tipoTurnoId = 1),
                 categoriaDoRegistoReal = CategoriaTurno.TRABALHO
             )
@@ -148,7 +148,7 @@ class HoraNaCelulaTest {
     fun `registo real de categoria que nao e trabalho nao mostra hora`() {
         assertNull(
             horaDeEntradaNaCelula(
-                tipoEfetivo = turno(780),
+                tipoChip = turno(780),
                 diaReal = registo(720, 1200, tipoTurnoId = 9),
                 categoriaDoRegistoReal = CategoriaTurno.FERIAS
             )
@@ -186,7 +186,7 @@ class HoraNaCelulaTest {
     fun `ausencia efectiva corta a hora mesmo com registo real`() {
         assertNull(
             horaDeEntradaNaCelula(
-                tipoEfetivo = turno(780),
+                tipoChip = turno(780),
                 diaReal = registo(720, 1200),
                 ausenciaEfetiva = ferias
             )
@@ -202,7 +202,7 @@ class HoraNaCelulaTest {
     fun `uma folga nunca ganha hora por ter registo real`() {
         assertNull(
             horaDeEntradaNaCelula(
-                tipoEfetivo = turno(0, categoria = CategoriaTurno.FOLGA),
+                tipoChip = turno(0, categoria = CategoriaTurno.FOLGA),
                 diaReal = registo(720, 1200)
             )
         )

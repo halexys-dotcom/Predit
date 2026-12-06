@@ -14,9 +14,11 @@ import pt.haconnect.predit.data.repository.PlanejamentoMesRepository
 import pt.haconnect.predit.data.repository.RotacaoRepository
 import pt.haconnect.predit.data.repository.TipoTurnoRepository
 import pt.haconnect.predit.domain.calc.AplicacaoVigente
+import pt.haconnect.predit.domain.calc.DiaDaContagem
 import pt.haconnect.predit.domain.calc.TIPO_ESCALA_ROTACAO
 import pt.haconnect.predit.domain.calc.Troco
 import pt.haconnect.predit.domain.calc.aplicarAusencias
+import pt.haconnect.predit.domain.calc.contarTurnosEFolgas
 import pt.haconnect.predit.domain.calc.diasProjetadosPara
 import pt.haconnect.predit.domain.calc.feriadosParaIntervalo
 import pt.haconnect.predit.domain.calc.horaDeEntradaNaCelula
@@ -25,7 +27,6 @@ import pt.haconnect.predit.domain.calc.temEscalaAplicada
 import pt.haconnect.predit.domain.calc.tipoDoChip
 import pt.haconnect.predit.domain.calc.veioDoPdf
 import pt.haconnect.predit.domain.model.Ausencia
-import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.ContratoUtilizador
 import pt.haconnect.predit.domain.model.DiaReal
 import pt.haconnect.predit.domain.model.PlanejamentoMes
@@ -53,7 +54,9 @@ data class DiaMesEscala(
      * Vem calculada daqui, e não do ecrã, por uma razão só: a categoria do tipo guardado no registo
      * real (`DiaReal.tipoTurnoId`) resolve-se no mapa de tipos, que o `EscalaScreen` não tem. A
      * regra em si é pura e vive no domínio ([horaDeEntradaNaCelula]) — o ViewModel limita-se a
-     * passar-lhe o registo real, o turno efetivo, a ausência efetiva e essa categoria.
+     * passar-lhe o tipo do chip, o registo real, a ausência efetiva e essa categoria. É a categoria
+     * do **chip** que decide se o dia leva hora (ronda 10): o dia 12 de dezembro, que a escala dava
+     * como folga e o registo real como CC, mostra a hora do registo.
      */
     val horaDeEntrada: String? = null
 ) {
@@ -212,11 +215,13 @@ class EscalaViewModel(
             // estimador, nunca ao chip (uma folga do PDF trabalhada mostra o turno que se fez).
             val tipoChip = estado?.let { tipoDoChip(it, tipoEscala, tipos) }
 
-            // Fase 5, ronda 8 — a hora da célula: a do registo real quando ele tem horas (é a
-            // mesma que o cartão "Registo real" do Detalhe mostra), senão a do turno efetivo (a do
-            // cartão "Horário"). A categoria do registo real só se conhece aqui, no mapa de tipos.
+            // Fase 5, rondas 8 e 10 — a hora da célula: a do registo real quando ele tem horas (é a
+            // mesma que o cartão "Registo real" do Detalhe mostra), senão a do turno do chip (a do
+            // cartão "Horário"). A categoria que decide se o dia leva hora é a do chip: numa troca
+            // de folga o chip mostra o turno que o utilizador registou e o tipo efetivo continua a
+            // ser a folga da escala. A categoria do registo real só se conhece aqui, no mapa.
             val horaDeEntrada = horaDeEntradaNaCelula(
-                tipoEfetivo = tipoEfetivo,
+                tipoChip = tipoChip,
                 diaReal = diaReal,
                 ausenciaEfetiva = ausenciaEfetiva,
                 categoriaDoRegistoReal = diaReal?.tipoTurnoId?.let { mapaTipos[it]?.categoria }
@@ -254,13 +259,13 @@ class EscalaViewModel(
             )
         }
 
-        val numTurnos = diasDoMesAtual.count {
-            it.ausenciaEfetiva == null && it.tipoTurnoEfetivo?.categoria == CategoriaTurno.TRABALHO
-        }
-
-        val numFolgas = diasDoMesAtual.count {
-            it.tipoTurnoEfetivo?.categoria == CategoriaTurno.FOLGA
-        }
+        // Ronda 10 — o painel conta pelo tipo do CHIP, o mesmo que o calendário desenha: uma troca
+        // de folga (Folga a 10 e o dia 12, que era folga na escala, registado como CC) punha o chip
+        // CC no dia 12 e ele contava como Folga. A conta vive em contarTurnosEFolgas (domínio); o
+        // número de ausências e o total de horas não mudam.
+        val contagem = contarTurnosEFolgas(
+            diasDoMesAtual.map { dia -> DiaDaContagem(dia.tipoTurnoChip, dia.ausenciaEfetiva) }
+        )
 
         val numAusencias = diasDoMesAtual.count { it.ausenciaEfetiva != null }
 
@@ -270,8 +275,8 @@ class EscalaViewModel(
             anoMesAtual = mes,
             diasGrelha = listaDiasGrelha,
             estatisticas = EstatisticasMes(
-                numTurnos = numTurnos,
-                numFolgas = numFolgas,
+                numTurnos = contagem.numTurnos,
+                numFolgas = contagem.numFolgas,
                 numAusencias = numAusencias,
                 totalMinutosTrabalho = totalMinutos,
                 fonte = fonte

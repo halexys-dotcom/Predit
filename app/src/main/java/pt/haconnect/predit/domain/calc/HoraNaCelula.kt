@@ -16,19 +16,27 @@ import pt.haconnect.predit.domain.model.TipoTurno
  *
  * 1. **registo real do dia** com horas ([DiaReal.inicioMin]) — "12:00";
  * 2. sem registo real, ou com um registo sem horas (0/0, o que a app trata como "não trabalhei":
- *    ver [duracaoMinutos]), a hora de início do **turno efetivo** — a mesma que o primeiro cartão
+ *    ver [duracaoMinutos]), a hora de início do **tipo do chip** — a mesma que o primeiro cartão
  *    do "Detalhe do Dia" escreve em "Horário: 13:00 - 21:00";
  * 3. nem um nem outro — nada (null).
  *
- * É a mesma hora que o "Detalhe do Dia" mostra: o cartão do **"Registo real"** quando há registo
- * (lê `diaReal.inicioMin`, o campo 1 da lista acima) e o cartão do **"Horário"** quando não há
- * (lê `tipoTurnoEfetivo.inicioMin`, o campo 2). A célula nunca diz uma hora que o detalhe não diga.
+ * **Quem decide se o dia leva hora é a categoria do tipo do chip, não a do tipo efetivo da
+ * escala** (fase 5, ronda 10). [tipoChip] é o tipo que o chip do calendário desenha — o mesmo que
+ * [tipoDoChip] devolve — e é ele que manda:
+ * - numa troca de folga, a escala previa Folga no dia 12 de dezembro e o registo real diz CC das
+ *   13:00 às 21:00: o chip mostra o turno e a célula tem de mostrar a hora dele, a mesma do cartão
+ *   "Registo real" do detalhe. Pela categoria do tipo efetivo (Folga) a célula ficava sem hora
+ *   nenhuma, a negar o dia de trabalho que o chip mostra;
+ * - no sentido inverso, um dia de turno cujo registo real é uma folga (0/0) mostra o chip Folga e
+ *   não mostra hora;
+ * - a hora de recurso (2.) é a do turno do chip: é o turno que o dia mostra, não o que a escala
+ *   previa antes da troca.
  *
- * Só os dias de categoria TRABALHO têm hora de entrada:
- * - folga, férias, baixa e feriado não têm horário nenhum a mostrar (o `inicioMin` deles é 0 no
- *   catálogo, e um "00:00" por baixo do chip lia-se como um turno da meia-noite), e um dia sem
- *   turno efetivo também não tem o que mostrar;
- * - uma **ausência efetiva** ([ausenciaEfetiva]) corta a linha mesmo que o turno efetivo seja de
+ * O resto da regra é o de sempre:
+ * - só os dias de categoria TRABALHO têm hora de entrada: folga, férias, baixa e feriado não têm
+ *   horário nenhum a mostrar (o `inicioMin` deles é 0 no catálogo, e um "00:00" por baixo do chip
+ *   lia-se como um turno da meia-noite), e um dia sem tipo no chip também não tem o que mostrar;
+ * - uma **ausência efetiva** ([ausenciaEfetiva]) corta a linha mesmo que o tipo do chip seja de
  *   trabalho e o registo real tenha horas: nesse dia o detalhe também escreve "Sem horário";
  * - um registo real de categoria que não é de trabalho ([categoriaDoRegistoReal], o tipo guardado
  *   em `DiaReal.tipoTurnoId`) também não dá hora — o dia não foi trabalho, mesmo que tenha horas
@@ -37,13 +45,13 @@ import pt.haconnect.predit.domain.model.TipoTurno
  * Sem segundos: "HH:mm", a régua do resto da app ([formatarHoraMin]).
  */
 fun horaDeEntradaNaCelula(
-    tipoEfetivo: TipoTurno?,
+    tipoChip: TipoTurno?,
     diaReal: DiaReal? = null,
     ausenciaEfetiva: Ausencia? = null,
     categoriaDoRegistoReal: CategoriaTurno? = null
 ): String? {
     if (ausenciaEfetiva != null) return null
-    if (tipoEfetivo == null || tipoEfetivo.categoria != CategoriaTurno.TRABALHO) return null
+    if (tipoChip == null || tipoChip.categoria != CategoriaTurno.TRABALHO) return null
 
     if (diaReal != null) {
         if (categoriaDoRegistoReal != null && categoriaDoRegistoReal != CategoriaTurno.TRABALHO) {
@@ -52,7 +60,7 @@ fun horaDeEntradaNaCelula(
         if (temHoras(diaReal)) return formatarHoraMin(diaReal.inicioMin)
     }
 
-    return formatarHoraMin(tipoEfetivo.inicioMin)
+    return formatarHoraMin(tipoChip.inicioMin)
 }
 
 /**
