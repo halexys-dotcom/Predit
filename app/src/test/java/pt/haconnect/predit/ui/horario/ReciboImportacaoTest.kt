@@ -4,8 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import pt.haconnect.predit.domain.calc.NaturezaRubrica
+import pt.haconnect.predit.domain.importacao.BlocoTexto
 import pt.haconnect.predit.domain.importacao.LinhaReciboImportada
+import pt.haconnect.predit.domain.importacao.fundirRecibos
 import pt.haconnect.predit.domain.importacao.mapearCodigoRecibo
+import pt.haconnect.predit.domain.importacao.parseReciboPdf
 import pt.haconnect.predit.domain.model.ReciboLinha
 import pt.haconnect.predit.domain.model.Rubrica
 import java.time.YearMonth
@@ -429,6 +432,66 @@ class ReciboImportacaoTest {
             totalFeriasJaPagas(linhas, natalId, dezembro)
         )
     }
+
+    /**
+     * 3.0.1, de ponta a ponta: o PDF de Julho/2026 da ICTS (duas folhas do mesmo mes) da uma folha
+     * so, e as rubricas dela tem de fechar no Total Pago que o PDF declara — 2 111,75 de abonos,
+     * 273,16 de descontos e 1 838,59 de liquido. Era aqui que doia: escolher a folha do mes deixava
+     * o subsidio de ferias (827,62) a 0 e a app continuava a estima-lo nos meses seguintes.
+     */
+    @Test
+    fun `Julho 2026 - as duas folhas num so recibo dao o Total Pago do PDF`() {
+        val fundido = fundirRecibos(parseReciboPdf(blocosDe("recibo-julho-2026.txt"))).single()
+        val catalogoDeJulho = catalogo + listOf(
+            rubrica(15L, "FERIAS"),
+            rubrica(20L, "D01"),
+            rubrica(21L, "D02"),
+            rubrica(22L, "D04")
+        ).associateBy { it.codigo }
+
+        val naoReconhecidas = mutableListOf<String>()
+        val somados = somarLinhasPorRubrica(fundido.linhas, catalogoDeJulho, naoReconhecidas)
+        assertTrue(naoReconhecidas.isEmpty())
+
+        assertEquals(11_000_500L, somados[1L])    // VENC        1 100,05
+        assertEquals(1_648_500L, somados[9L])     // SUP_ALIM      164,85 (RCR)
+        assertEquals(191_000L, somados[10L])      // SUP_TRAN       19,10 (R14)
+        assertEquals(1_300L, somados[99L])        // OUTROS          0,13 (R118)
+        assertEquals(8_276_200L, somados[15L])    // FERIAS        827,62 (R97, a 2.a folha)
+        assertEquals(2_141_600L, somados[20L])    // D01 (SS)      214,16 (123,12 + 91,04)
+        assertEquals(480_000L, somados[21L])      // D02 (IRS)      48,00
+        assertEquals(110_000L, somados[22L])      // D04 (SINDICATO) 11,00
+
+        // A importacao escreve todas as rubricas do catalogo; as que o recibo nao traz ficam a zero.
+        val valores = valoresDaImportacao(somados, catalogoDeJulho.values.toList())
+        assertEquals(0L, valores[24L])            // COMP_BAIXA: Julho nao o traz
+
+        val abonos = listOf(1L, 9L, 10L, 15L, 99L).sumOf { valores[it] ?: 0L }
+        val descontos = listOf(20L, 21L, 22L).sumOf { valores[it] ?: 0L }
+        assertEquals(21_117_500L, abonos)              // 2 111,75 = Total do PDF
+        assertEquals(2_731_600L, descontos)            // 273,16
+        assertEquals(18_385_900L, abonos - descontos)  // 1 838,59 = liquido do PDF
+        assertEquals(18_385_900L, fundido.liquido)
+    }
+
+    /**
+     * Os blocos com posicao de um fixture — a mesma leitura que o ReciboPdfParserTest faz, para este
+     * teste correr o caminho real (PDF -> parser -> fusao -> rubricas) e nao linhas escritas a mao.
+     */
+    private fun blocosDe(fixture: String): List<BlocoTexto> =
+        checkNotNull(javaClass.getResourceAsStream("/fixtures/$fixture")) {
+            "fixture em falta: $fixture"
+        }.bufferedReader(Charsets.UTF_8).readLines()
+            .filter { it.isNotBlank() }
+            .map { linha ->
+                val campos = linha.split('\t')
+                BlocoTexto(
+                    pagina = campos[0].toInt(),
+                    x = campos[1].toFloat(),
+                    y = campos[2].toFloat(),
+                    texto = campos[3]
+                )
+            }
 
     private fun rubrica(id: Long, codigo: String) = Rubrica(
         id = id,
