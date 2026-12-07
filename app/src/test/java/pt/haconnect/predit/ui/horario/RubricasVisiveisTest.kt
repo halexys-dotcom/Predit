@@ -135,6 +135,28 @@ class RubricasVisiveisTest {
     }
 
     /**
+     * 3.0.1-B: num mês sem tabela salarial o estimado é 0,00 em todas as rubricas, por isso o
+     * segundo filtro esconderia o catálogo inteiro — e é nesse mês que ele tem de estar à vista
+     * para se escrever (ou importar) o real.
+     */
+    @Test
+    fun `mes sem tabela salarial mostra o catalogo todo`() {
+        val linhas = listOf(
+            conferencia("VENC", estimado = 0L, real = 0L),
+            conferencia("HNOT", estimado = 0L, real = 0L),
+            conferencia("D01", estimado = 0L, real = 0L)
+        )
+
+        val separadas = rubricasDoEcra(linhas, semTabelaSalarial = true)
+
+        assertEquals(listOf("VENC", "HNOT", "D01"), separadas.comValor.map { it.codigo })
+        // Sem escondidas não há "+ Adicionar rubrica": não falta nada no ecrã.
+        assertTrue(separadas.escondidas.isEmpty())
+        // E o mesmo mês num ecrã normal volta a esconder o que está a 0,00.
+        assertEquals(3, separarRubricas(linhas).escondidas.size)
+    }
+
+    /**
      * O cartão de totais: com todos os reais a zero o líquido real não se mostra (seria um 0,00 €
      * sem significado), mesmo que o estimado tenha valores.
      */

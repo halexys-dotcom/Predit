@@ -53,7 +53,8 @@ class ParametrosCCTLookupTest {
 
     @Test
     fun `L3 - sem vigencia aplicavel devolve null`() {
-        // Só há tabela de 2026 e o mês é de 2025: não há nada para aplicar (a UI mostra a carregar).
+        // Só há tabela de 2026 e o mês é de 2025: não há nada para aplicar. Desde a 3.0.1-B o ecrã
+        // abre na mesma, com o estimado a 0,00 e a nota "só se confere o real".
         assertNull(parametrosDaCategoria(listOf(linha("APAA", 2026, 11_379_800)), "APAA", dia(2025, 6, 1)))
         // Nem a categoria pedida nem a APAA existem no catálogo.
         assertNull(parametrosDaCategoria(listOf(linha("TEAM_LEADER", 2026, 11_379_800)), "APAA", dia(2026, 9, 1)))

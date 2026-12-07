@@ -50,6 +50,18 @@ interface RubricaDao {
         incideSindicato: Boolean
     )
 
+    /**
+     * Liga ou desliga uma rubrica da conferência, numa rubrica já semeada.
+     *
+     * 2026-12-05 (3.0.1-B): quem já tem a app não volta a receber a semente (o seeder só insere o
+     * código que falta), e o ecrã para ligar a conferência (a Fase 8.3) nunca chegou. Sem este
+     * UPDATE, as rubricas que a semente passou a ligar — FERIAS, NATAL, OUTROS e OUTROS_DESC —
+     * ficavam desligadas para sempre em quem actualiza. Idempotente: escrever o mesmo valor não
+     * muda nada.
+     */
+    @Query("UPDATE rubrica SET ativaConferencia = :ativa WHERE codigo = :codigo")
+    suspend fun atualizarAtivaConferencia(codigo: String, ativa: Boolean)
+
     /** Apagar por id — os testes do recibo provam aqui o FK RESTRICT de recibo_linha. */
     @Query("DELETE FROM rubrica WHERE id = :id")
     suspend fun apagar(id: Long)

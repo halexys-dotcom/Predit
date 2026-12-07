@@ -87,6 +87,15 @@ data class LinhaConferencia(
 }
 
 /**
+ * O que está escrito num campo: o texto tal como o utilizador o deixou e o último valor que dele se
+ * conseguiu ler (`null` enquanto nunca foi válido).
+ *
+ * Era privado do ViewModel; passou a top-level interno em 3.0.1-B para [estadoSemTabelaSalarial]
+ * (função pura, testável em JUnit sem base de dados) o poder receber — como [CabecalhoEditado].
+ */
+internal data class Edicao(val texto: String, val valor: Long?)
+
+/**
  * Rubricas de recurso: "Outros" (abonos, onde cai o R118) e "Outros" dos descontos ([RUBRICA_OUTROS_DESC],
  * onde cai o D05 da Fundação). As duas nascem a zero — só ganham valor quando o recibo traz um
  * código que o mapa não conhece ou quando o utilizador escreve um valor.
@@ -375,6 +384,153 @@ internal fun linhaConferencia(
 }
 
 /**
+ * A nota do topo de um mês sem tabela salarial do CCT (3.0.1-B).
+ *
+ * O texto vive num sítio só: o ecrã desenha-o e `ReciboSemTabelaSalarialTest` compara-o.
+ */
+internal fun textoAvisoSemTabelaSalarial(anoMes: YearMonth): String =
+    "Não há tabela salarial do CCT para ${anoMes.year}: o estimado fica a 0,00 e só se confere o real."
+
+/**
+ * A natureza de uma rubrica **sem** estimativa (3.0.1-B).
+ *
+ * [linhaConferencia] lê a natureza de [RubricaEstimada], que num mês sem tabela salarial não
+ * existe. Sem esta função todas as linhas caíam em ABONO e os descontos (D01, D02, D04,
+ * OUTROS_DESC) somavam aos abonos em vez de saírem do líquido — os totais reais não fechavam.
+ * As regras são as do estimador (`naturezaDe`, em EstimadorRecibo): as ausências são informativas,
+ * as rubricas de desconto são descontos, o resto é abono.
+ */
+private fun naturezaDaRubrica(codigo: String): NaturezaRubrica = when {
+    codigo == CODIGO_AUSENCIAS -> NaturezaRubrica.INFORMATIVA
+    ehRubricaDeDesconto(codigo) -> NaturezaRubrica.DESCONTO
+    else -> NaturezaRubrica.ABONO
+}
+
+/**
+ * A linha de uma rubrica num mês sem tabela salarial: [linhaConferencia] sem estimativa nenhuma,
+ * com a natureza tirada do catálogo ([naturezaDaRubrica]).
+ *
+ * O estimado fica a 0,00 e o real vem do que está gravado ou foi escrito — é o único valor que
+ * existe num mês assim.
+ */
+internal fun linhaConferenciaSemEstimativa(
+    rubrica: Rubrica,
+    guardada: ReciboLinha?,
+    textoEditado: String?,
+    valorEditado: Long?
+): LinhaConferencia = linhaConferencia(
+    rubrica = rubrica,
+    estimada = null,
+    guardada = guardada,
+    textoEditado = textoEditado,
+    valorEditado = valorEditado
+).copy(natureza = naturezaDaRubrica(rubrica.codigo))
+
+/**
+ * O ecrã de conferência num mês **sem tabela salarial do CCT** (3.0.1-B).
+ *
+ * As tabelas semeadas começam a 01/01/2025, por isso qualquer mês de 2024 caía em
+ * `vigente == null` e o ecrã ficava em "A carregar catálogo e parâmetros..." para sempre. Aqui o
+ * mês abre-se na mesma, com o catálogo, o real editável (à mão ou importado do PDF) e as contas
+ * que se podem fazer sem estimativa:
+ *  - o **estimado é 0,00 em todas as rubricas** — não se chama o estimador sem parâmetros, nem se
+ *    usam os de outro ano, que dariam um recibo inventado;
+ *  - o **real** é o de sempre ([linhaConferenciaSemEstimativa]) e os totais reais somam-se por
+ *    natureza, com os descontos a sair do líquido;
+ *  - a nota [textoAvisoSemTabelaSalarial] explica porque é que o estimado está a zero, e o ecrã não
+ *    marca divergências ([ReciboUiState.semTabelaSalarial]): sem estimado não há divergência.
+ *
+ * O cabeçalho (data de fecho, IRS retido, nota) e o "Guardar" funcionam como nos outros meses: o
+ * que se grava é o real conferido, com o estimado a 0,00 ao lado.
+ *
+ * Os subsídios e o sindicato ficam com as linhas escondidas a 0,00, como nos meses em que o
+ * calendário não os justifica; se o recibo trouxer valor, a rede de segurança de [linhasVisiveis]
+ * mostra-os.
+ *
+ * Função pura (sem base de dados e sem Compose) para o teste a poder fixar em JUnit — como
+ * [linhasVisiveis] e [linhaConferencia].
+ */
+internal fun estadoSemTabelaSalarial(
+    anoMes: YearMonth,
+    cabecalhoEditado: CabecalhoEditado?,
+    rubricas: List<Rubrica>,
+    linhasGuardadas: List<ReciboLinha>,
+    edicoes: Map<Long, Edicao>,
+    mesGuardado: ReciboMes?,
+    temFeriado: Boolean,
+    mensagemErro: String?
+): ReciboUiState {
+    val guardadasPorId = linhasGuardadas.associateBy { it.rubricaId }
+    val linhas = rubricas.sortedBy { it.ordem }.map { rubrica ->
+        val edicao = edicoes[rubrica.id]
+        linhaConferenciaSemEstimativa(
+            rubrica = rubrica,
+            guardada = guardadasPorId[rubrica.id],
+            textoEditado = edicao?.texto,
+            valorEditado = edicao?.valor
+        )
+    }
+    val abonosReal = linhas.filter { it.natureza == NaturezaRubrica.ABONO }.sumOf { it.valorReal }
+    val descontosReal = linhas.filter { it.natureza == NaturezaRubrica.DESCONTO }.sumOf { it.valorReal }
+    // As mesmas duas leituras do caminho normal: uma edição com valor legível é real introduzido
+    // (escrito à mão ou importado), e as linhas contam para o "Guardar" quando o real difere do que
+    // está gravado (ou, sem nada gravado, do estimado — que aqui é 0,00).
+    val realIntroduzido = edicoes.values.any { it.valor != null }
+    val temAlteracoesLinhas = linhas.any { linha ->
+        val guardada = guardadasPorId[linha.rubricaId]
+        if (guardada != null) linha.valorReal != guardada.valorReal
+        else linha.valorReal != linha.valorEstimado
+    }
+    val temAlteracoes = temAlteracoesLinhas || cabecalhoAlterado(
+        dataFechoTexto = cabecalhoEditado?.dataFechoTexto,
+        irsRetidoAnoTexto = cabecalhoEditado?.irsRetidoAnoTexto,
+        nota = cabecalhoEditado?.nota,
+        dataFechoGuardada = mesGuardado?.dataFecho ?: anoMes.atEndOfMonth().toEpochDay(),
+        irsRetidoGuardado = mesGuardado?.irsRetidoAno ?: 0L,
+        notaGuardada = mesGuardado?.nota
+    )
+
+    return ReciboUiState(
+        anoMes = chaveDe(anoMes),
+        anoMesFormatado = formatarAnoMes(anoMes),
+        linhas = linhas,
+        rubricasDoCatalogo = rubricas,
+        temFeriado = temFeriado,
+        totalAbonosReal = abonosReal,
+        totalDescontosReal = descontosReal,
+        liquidoReal = abonosReal - descontosReal,
+        guardado = mesGuardado != null,
+        temAlteracoes = temAlteracoes,
+        realIntroduzido = realIntroduzido,
+        avisoSemTabelaSalarial = textoAvisoSemTabelaSalarial(anoMes),
+        mensagemErro = mensagemErro,
+        dataFechoTexto = textoDataFechoDoMes(cabecalhoEditado, anoMes, mesGuardado),
+        irsRetidoAnoTexto = textoIrsRetidoDoMes(cabecalhoEditado, mesGuardado),
+        nota = cabecalhoEditado?.nota ?: mesGuardado?.nota ?: ""
+    )
+}
+
+/**
+ * Data de fecho do estado sem tabela salarial: o mesmo texto do caminho normal (data escrita >
+ * gravada > fim do mês).
+ */
+private fun textoDataFechoDoMes(
+    cabecalhoEditado: CabecalhoEditado?,
+    anoMes: YearMonth,
+    mesGuardado: ReciboMes?
+): String {
+    cabecalhoEditado?.dataFechoTexto?.let { return it }
+    val dia = mesGuardado?.dataFecho ?: anoMes.atEndOfMonth().toEpochDay()
+    return LocalDate.ofEpochDay(dia).format(FORMATO_DATA)
+}
+
+/** IRS retido do estado sem tabela salarial: o mesmo texto do caminho normal. */
+private fun textoIrsRetidoDoMes(cabecalhoEditado: CabecalhoEditado?, mesGuardado: ReciboMes?): String {
+    cabecalhoEditado?.irsRetidoAnoTexto?.let { return it }
+    return textoDe(mesGuardado?.irsRetidoAno ?: 0L)
+}
+
+/**
  * O cabeçalho do recibo mudou face ao que está gravado?
  *
  * 2026-10-21: a nota, a data de fecho e o IRS retido no ano vivem no cabeçalho, não nas linhas —
@@ -552,6 +708,31 @@ data class ReciboUiState(
      * valor real conferido. Quem decide o cartão é [mostrarLiquidoReal].
      */
     val realIntroduzido: Boolean = false,
+    /**
+     * O catálogo de rubricas, pela ordem do catálogo — o mesmo de [linhas], mas disponível **sempre**,
+     * mesmo antes de haver linhas (3.0.1-B).
+     *
+     * O modal "Rubricas por mapear" tirava as escolhas de [linhas]: com o ecrã a carregar (ou num mês
+     * sem tabela salarial, ou sem contrato) a lista estava vazia e o menu não abria — o recibo ficava
+     * pendente sem forma de o resolver. O catálogo não depende do mês.
+     */
+    val rubricasDoCatalogo: List<Rubrica> = emptyList(),
+    /**
+     * 3.0.1-B: não há contrato gravado, portanto não há categoria nem tabela para estimar. O ecrã
+     * mostra uma frase a pedir o Contrato em vez de ficar em "A carregar" para sempre.
+     *
+     * Normalmente é transitório (o `PreditApplication` semeia o contrato no arranque), mas era o
+     * mesmo estado final de quem ficasse sem linha na tabela `contrato_utilizador`.
+     */
+    val precisaContrato: Boolean = false,
+    /**
+     * 3.0.1-B: a nota do topo quando o mês não tem tabela salarial do CCT (as tabelas semeadas
+     * começam a 01/01/2025, por isso qualquer mês de 2024 cai aqui): o estimado fica a 0,00 em
+     * todas as rubricas e só se confere o real. `null` num mês com tabela.
+     *
+     * Num mês destes também não há avisos ⚠ de divergência: sem estimado não há divergência.
+     */
+    val avisoSemTabelaSalarial: String? = null,
     val mensagemErro: String? = null,
     /** O catálogo/parâmetros ainda não chegaram: o ecrã mostra "a carregar", não uma lista vazia. */
     val carregando: Boolean = false,
@@ -594,8 +775,11 @@ data class ReciboUiState(
     val confirmarReciboSemMes: Boolean = false
 ) {
     /** Sem recibo gravado o formulário vem pré-preenchido, portanto Guardar tem de estar ativo. */
-    val podeGuardar: Boolean get() = !carregando && (!guardado || temAlteracoes)
-    val podeApagar: Boolean get() = !carregando && guardado
+    val podeGuardar: Boolean get() = !carregando && !precisaContrato && (!guardado || temAlteracoes)
+    val podeApagar: Boolean get() = !carregando && !precisaContrato && guardado
+
+    /** Sem tabela salarial não há estimado, logo não há divergência a assinalar (3.0.1-B). */
+    val semTabelaSalarial: Boolean get() = avisoSemTabelaSalarial != null
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -612,10 +796,6 @@ class ReciboViewModel(
     private val municipioRepository: MunicipioRepository,
     private val mapeamentoRepository: MapeamentoRubricaRepository
 ) : ViewModel() {
-
-    /** O que está escrito num campo: o texto tal como o utilizador o deixou e o último
-     *  valor que dele se conseguiu ler (null enquanto nunca foi válido). */
-    private data class Edicao(val texto: String, val valor: Long?)
 
     private data class Cabecalho(
         val anoMes: YearMonth,
@@ -780,22 +960,31 @@ class ReciboViewModel(
         val formatado = formatarAnoMes(fontes.cabecalho.anoMes)
         val inicio = fontes.cabecalho.anoMes.atDay(1).toEpochDay()
         val contrato = fontes.catalogo.contrato
-        // 13a: a tabela salarial é a da categoria do contrato; sem categoria (ou sem tabela para
-        // o ano do mês) cai na APAA, que é a categoria de referência da app.
-        val vigente = parametrosCCTRepository.paraCategoria(
-            fontes.catalogo.parametros,
-            contrato?.categoriaCodigo ?: CATEGORIA_CCT_PADRAO,
-            inicio
-        )
+        // O que o utilizador escreveu (ou o PDF importou) neste mês. Sai daqui porque os dois
+        // caminhos de baixo — o normal e o do mês sem tabela salarial — o precisam.
+        val edicoesDoMes = fontes.cabecalho.edicoes[anoMes].orEmpty()
 
         // Enquanto o catálogo não chegou (primeira emissão do stateIn), não desenhar nada.
         // Sem isto, a primeira emissão da combine corre com rubricas=0 e devolve estado vazio
         // válido, que a UI mostra como "sem rubricas" em vez de "a carregar".
-        if (fontes.catalogo.rubricas.isEmpty() || contrato == null || vigente == null) {
+        if (fontes.catalogo.rubricas.isEmpty()) {
             return ReciboUiState(
                 anoMes = anoMes,
                 anoMesFormatado = formatado,
                 carregando = true
+            )
+        }
+
+        // 3.0.1-B: o "a carregar" juntava três casos e só um era espera. Sem contrato não há
+        // categoria nem tabela para estimar — o ecrã pede o Contrato em vez de ficar a rodar.
+        // (O `PreditApplication` semeia um contrato no arranque, por isso isto é raro — mas era o
+        // estado final de uma BD sem linha em `contrato_utilizador`, e não havia como sair dele.)
+        if (contrato == null) {
+            return ReciboUiState(
+                anoMes = anoMes,
+                anoMesFormatado = formatado,
+                precisaContrato = true,
+                rubricasDoCatalogo = fontes.catalogo.rubricas
             )
         }
 
@@ -811,6 +1000,33 @@ class ReciboViewModel(
             municipio?.feriadoDia ?: 0,
             municipio?.feriadoMes ?: 0
         )
+
+        // 13a: a tabela salarial é a da categoria do contrato; sem categoria (ou sem tabela para
+        // o ano do mês) cai na APAA, que é a categoria de referência da app.
+        val vigente = parametrosCCTRepository.paraCategoria(
+            fontes.catalogo.parametros,
+            contrato.categoriaCodigo,
+            inicio
+        )
+
+        // 3.0.1-B: sem tabela do CCT para o ano do mês não há estimativa que valha. As tabelas
+        // semeadas começam a 01/01/2025, por isso qualquer mês de 2024 caía aqui e o ecrã ficava
+        // em "A carregar catálogo e parâmetros..." para sempre. O ecrã abre na mesma: o catálogo,
+        // o real editável e uma nota a dizer que só se confere o real. Não se chama o estimador
+        // (não há parâmetros — e inventar os de outro ano dava números falsos) nem se marcam
+        // divergências (sem estimado não há divergência).
+        if (vigente == null) {
+            return estadoSemTabelaSalarial(
+                anoMes = fontes.cabecalho.anoMes,
+                cabecalhoEditado = fontes.cabecalho.cabecalhoEditado,
+                rubricas = fontes.catalogo.rubricas,
+                linhasGuardadas = linhasGuardadas,
+                edicoes = edicoesDoMes,
+                mesGuardado = mesGuardado,
+                temFeriado = temFeriado,
+                mensagemErro = fontes.cabecalho.mensagemErro
+            )
+        }
 
         // v2.1.1: os subsídios só se desenham quando fazem sentido no mês.
         // - Natal: em dezembro, o mês em que se paga. Em novembro de 2026 o subsídio pode ser pago
@@ -871,7 +1087,6 @@ class ReciboViewModel(
         // traz (importado do PDF ou escrito à mão). Sem isto as bases de incidência ignoravam o
         // complemento e o D01/D02 estimados não batiam com o recibo real de maio/2026, que
         // desconta 31,51 € de SS sobre os 286,41 € do complemento.
-        val edicoesDoMes = fontes.cabecalho.edicoes[anoMes].orEmpty()
         val complementoBaixaMil = valorDaRubricaDoMes(
             fontes.catalogo.rubricas,
             edicoesDoMes,
@@ -955,6 +1170,9 @@ class ReciboViewModel(
                 anoMes = anoMes,
                 anoMesFormatado = formatado,
                 guardado = mesGuardado != null,
+                // O catálogo vai na mesma: é dele que o modal do mapeamento tira as escolhas
+                // (3.0.1-B), e aqui não há linhas nenhumas.
+                rubricasDoCatalogo = fontes.catalogo.rubricas,
                 mensagemErro = if (escaloes.isEmpty()) {
                     "Ainda a carregar os parâmetros e as tabelas de retenção."
                 } else {
@@ -1042,6 +1260,7 @@ class ReciboViewModel(
             anoMes = anoMes,
             anoMesFormatado = formatado,
             linhas = linhas,
+            rubricasDoCatalogo = fontes.catalogo.rubricas,
             temFeriado = temFeriado,
             mostrarSubsidioNatal = mostrarNatal,
             mostrarSubsidioFerias = mostrarFerias,
@@ -1057,8 +1276,8 @@ class ReciboViewModel(
             temAlteracoes = temAlteracoes,
             realIntroduzido = realIntroduzido,
             mensagemErro = fontes.cabecalho.mensagemErro,
-            dataFechoTexto = textoDataFecho(fontes, mesGuardado),
-            irsRetidoAnoTexto = textoIrsRetido(fontes, mesGuardado),
+            dataFechoTexto = textoDataFecho(fontes.cabecalho.cabecalhoEditado, fontes.cabecalho.anoMes, mesGuardado),
+            irsRetidoAnoTexto = textoIrsRetido(fontes.cabecalho.cabecalhoEditado, mesGuardado),
             nota = fontes.cabecalho.cabecalhoEditado?.nota ?: mesGuardado?.nota ?: "",
             avisoTabelasIRS = avisoTabelasIRS,
             detalheIrs = estimativa.detalheIrs
@@ -1066,14 +1285,18 @@ class ReciboViewModel(
     }
 
     /** Data de fecho: o que está escrito, senão o que está gravado, senão o fim do mês. */
-    private fun textoDataFecho(fontes: Fontes, mesGuardado: ReciboMes?): String {
-        fontes.cabecalho.cabecalhoEditado?.dataFechoTexto?.let { return it }
-        val dia = mesGuardado?.dataFecho ?: fontes.cabecalho.anoMes.atEndOfMonth().toEpochDay()
+    private fun textoDataFecho(
+        cabecalhoEditado: CabecalhoEditado?,
+        anoMes: YearMonth,
+        mesGuardado: ReciboMes?
+    ): String {
+        cabecalhoEditado?.dataFechoTexto?.let { return it }
+        val dia = mesGuardado?.dataFecho ?: anoMes.atEndOfMonth().toEpochDay()
         return LocalDate.ofEpochDay(dia).format(FORMATO_DATA)
     }
 
-    private fun textoIrsRetido(fontes: Fontes, mesGuardado: ReciboMes?): String {
-        fontes.cabecalho.cabecalhoEditado?.irsRetidoAnoTexto?.let { return it }
+    private fun textoIrsRetido(cabecalhoEditado: CabecalhoEditado?, mesGuardado: ReciboMes?): String {
+        cabecalhoEditado?.irsRetidoAnoTexto?.let { return it }
         return textoDe(mesGuardado?.irsRetidoAno ?: 0L)
     }
 

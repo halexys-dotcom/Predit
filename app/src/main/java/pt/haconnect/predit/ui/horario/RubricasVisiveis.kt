@@ -71,3 +71,28 @@ internal fun temValorReal(linhas: List<LinhaConferencia>): Boolean =
 /** A regra de uma linha, num sítio só. */
 private fun LinhaConferencia.temValorOuFoiPedida(adicionadas: Set<String>): Boolean =
     valorEstimado != 0L || valorReal != 0L || codigo in adicionadas
+
+/**
+ * O que o ecrã desenha, com os dois filtros na ordem certa (3.0.1-B).
+ *
+ * Num mês normal é [separarRubricas] — o catálogo do mês ([linhasVisiveis]) partido em "com valor"
+ * e "escondidas a 0,00 €". Num mês **sem tabela salarial** não há segundo filtro: o estimado é
+ * 0,00 em todas as rubricas por definição e [separarRubricas] esconderia o catálogo inteiro no
+ * "+ Adicionar rubrica" — justamente no mês em que se quer o catálogo à vista para escrever (ou
+ * importar do PDF) o real. Fica tudo em [RubricasDoRecibo.comValor] e a lista das escondidas vazia
+ * (o botão do "+ Adicionar" desaparece com ela).
+ *
+ * O primeiro filtro continua a ser de quem chama, com a mesma assinatura de [linhasVisiveis]: o que
+ * o mês não justifica (o "Outros" a zero, os feriados fora do mês, as ausências) não aparece.
+ *
+ * Função pura, para o teste fixar a regra sem Compose — como [separarRubricas].
+ */
+internal fun rubricasDoEcra(
+    linhas: List<LinhaConferencia>,
+    semTabelaSalarial: Boolean,
+    adicionadas: Set<String> = emptySet()
+): RubricasDoRecibo = if (semTabelaSalarial) {
+    RubricasDoRecibo(comValor = linhas, escondidas = emptyList())
+} else {
+    separarRubricas(linhas = linhas, adicionadas = adicionadas)
+}

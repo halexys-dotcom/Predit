@@ -128,21 +128,22 @@ fun ConferenciaReciboScreen(
     LaunchedEffect(uiState.anoMes) { adicionadas = emptyList() }
 
     // v2.6 (fase 3): o catálogo do mês passa por dois filtros independentes. O primeiro é o de
-    // sempre (linhasVisiveis: o que faz sentido neste mês) e não se toca; o segundo é novo e só de
-    // desenho — esconde as rubricas a 0,00 € nas duas colunas para o líquido caber no ecrã sem
-    // deslizar. Ver separarRubricas.
-    val separadas = separarRubricas(
-        linhas = linhasVisiveis(
-            uiState.linhas,
-            uiState.temFeriado,
-            uiState.mostrarSubsidioNatal,
-            uiState.mostrarSubsidioFerias,
-            uiState.mostrarSubsidioFuncao,
-            uiState.mostrarSindicato
-        ),
+    // sempre (linhasVisiveis: o que faz sentido neste mês) e não se toca; o segundo é só de desenho
+    // — esconde as rubricas a 0,00 € nas duas colunas para o líquido caber no ecrã sem deslizar.
+    // 3.0.1-B: num mês sem tabela salarial o segundo filtro não entra — ver rubricasDoEcra.
+    val visiveis = linhasVisiveis(
+        uiState.linhas,
+        uiState.temFeriado,
+        uiState.mostrarSubsidioNatal,
+        uiState.mostrarSubsidioFerias,
+        uiState.mostrarSubsidioFuncao,
+        uiState.mostrarSindicato
+    )
+    val separadas = rubricasDoEcra(
+        linhas = visiveis,
+        semTabelaSalarial = uiState.semTabelaSalarial,
         adicionadas = adicionadas.toSet()
     )
-
     Scaffold(
         modifier = modifier,
         topBar = {
@@ -289,6 +290,19 @@ fun ConferenciaReciboScreen(
                     color = MaterialTheme.colorScheme.outline,
                     modifier = Modifier.padding(12.dp)
                 )
+            } else if (uiState.precisaContrato) {
+                // 3.0.1-B: sem contrato não há categoria nem tabela salarial para estimar. Antes
+                // caía no mesmo ramo do "a carregar" e ficava a rodar para sempre; o caminho para
+                // sair disto é o Contrato, e é isso que o ecrã diz. (`Navegacao` bloqueia o primeiro
+                // arranque quando falta a data de admissão — é outra coisa: aqui falta o contrato.)
+                Text(
+                    text = "Preenche primeiro o Contrato (Mais › Contrato) para conferir o recibo.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    color = MaterialTheme.colorScheme.outline,
+                    modifier = Modifier
+                        .padding(12.dp)
+                        .testTag("aviso-sem-contrato")
+                )
             } else {
                 // Column com scroll em vez de LazyColumn: são ~20 rubricas, não vale a pena
                 // virtualizar — e uma lista lazy dentro de uma Column condicional não estava a
@@ -309,6 +323,18 @@ fun ConferenciaReciboScreen(
                             text = erro,
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                             color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    // 3.0.1-B: mês sem tabela salarial do CCT (qualquer mês de 2024 — as tabelas
+                    // semeadas começam a 01/01/2025). O estimado fica a 0,00 em tudo e só se
+                    // confere o real; sem estimado não há ⚠ de divergência para mostrar.
+                    uiState.avisoSemTabelaSalarial?.let { aviso ->
+                        Text(
+                            text = aviso,
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.testTag("aviso-sem-tabela-salarial")
                         )
                     }
 
@@ -397,7 +423,10 @@ fun ConferenciaReciboScreen(
                                         viewModel.atualizarValorReal(linha.rubricaId, texto)
                                     },
                                     // v2.2.1: a taxa efetiva só entra no título da linha do IRS.
-                                    detalheIrs = if (linha.codigo == CODIGO_IRS) uiState.detalheIrs else null
+                                    detalheIrs = if (linha.codigo == CODIGO_IRS) uiState.detalheIrs else null,
+                                    // 3.0.1-B: sem tabela salarial o estimado é 0,00 por definição,
+                                    // portanto o ⚠ de divergência (real − estimado) assinalava tudo.
+                                    avisarDivergencia = !uiState.semTabelaSalarial
                                 )
                                 HorizontalDivider()
                             }
@@ -462,9 +491,11 @@ fun ConferenciaReciboScreen(
         )
     }
 
-    // Fase 27d: o PDF trazia mais do que um recibo (a folha principal e o suplemento do
-    // mesmo mês). Quem escolhe é o utilizador; o parser não adivinha. Sem códigos nem
-    // valores: só o mês de referência e a data de fecho, quando o recibo a traz.
+    // Fase 27d: o PDF trazia mais do que um recibo. Desde a 3.0.1 as folhas do mesmo mês da mesma
+    // empresa já vêm fundidas num só recibo (ver fundirRecibos), portanto este seletor só aparece
+    // quando sobram recibos de meses ou de empresas diferentes — aí a escolha é mesmo do
+    // utilizador. Sem códigos nem valores: só o mês de referência e a data de fecho, quando o
+    // recibo a traz.
     if (uiState.seletorDeReciboAberto) {
         AlertDialog(
             onDismissRequest = { viewModel.cancelarSeletor() },
@@ -528,11 +559,14 @@ fun ConferenciaReciboScreen(
             // 2026-10-21: as duas rubricas de recurso chamam-se "Outros". Aqui o nome é uma escolha
             // do utilizador, por isso o "(desconto)" volta na de descontos — escolher a de abonos
             // somava ao líquido um valor que devia sair.
-            rubricas = uiState.linhas
+            // 3.0.1-B: as opções vêm do **catálogo** e não de uiState.linhas. Num mês sem tabela
+            // salarial (ou sem contrato, ou ainda a carregar) `linhas` está vazia e o menu não
+            // abria — o recibo ficava pendente sem forma de o resolver. O catálogo não depende do mês.
+            rubricas = uiState.rubricasDoCatalogo
                 .sortedBy { it.ordem }
-                .map { linha ->
-                    val nome = if (linha.codigo == RUBRICA_OUTROS_DESC) "Outros (desconto)" else linha.nome
-                    nome to linha.codigo
+                .map { rubrica ->
+                    val nome = if (rubrica.codigo == RUBRICA_OUTROS_DESC) "Outros (desconto)" else rubrica.nome
+                    nome to rubrica.codigo
                 }
                 .distinctBy { it.second },
             onEscolha = viewModel::atualizarEscolhaMapeamento,
@@ -906,7 +940,13 @@ private fun SheetAdicionarRubricas(
 private fun LinhaRubrica(
     linha: LinhaConferencia,
     onTextoAlterado: (String) -> Unit,
-    detalheIrs: ResultadoIRS? = null
+    detalheIrs: ResultadoIRS? = null,
+    /**
+     * 3.0.1-B: num mês sem tabela salarial o estimado é 0,00 em todas as rubricas — o ⚠ de
+     * divergência (real − estimado) assinalava então qualquer valor, como se estivesse tudo errado.
+     * Sem estimativa não há divergência a assinalar (ver [ReciboUiState.semTabelaSalarial]).
+     */
+    avisarDivergencia: Boolean = true
 ) {
 
     // O campo guarda o `TextFieldValue`, e não só o texto: ligado a uma String que volta do
@@ -995,7 +1035,7 @@ private fun LinhaRubrica(
                     color = MaterialTheme.colorScheme.outline
                 )
             }
-            if (linha.temDivergencia) {
+            if (avisarDivergencia && linha.temDivergencia) {
                 val sinal = if (linha.divergencia < 0L) "\u2212" else "+"
                 Text(
                     text = "\u26A0 $sinal${abs(linha.divergencia).milParaEuros()}",

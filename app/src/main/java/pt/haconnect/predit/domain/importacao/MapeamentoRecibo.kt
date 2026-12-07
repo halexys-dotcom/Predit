@@ -62,6 +62,10 @@ data class MapeamentoRubrica(
  */
 private val RUBRICAS: Map<String, String> = mapOf(
     "R01" to "VENC",      // Vencimento
+    // 3.0.1-B: recibos ICTS de 2024 trazem "H21 FERIADO 100% (8,00 H.)" com Importância
+    // (ex.: 47,20 €) — é o dia feriado trabalhado, pago ao valor/hora. Sem esta linha o código
+    // caía em "desconhecido" e o valor nunca era escrito (ou ia parar ao "Outros" pelo modal).
+    "H21" to "DESC_FER",  // Feriado trabalhado 100% (ICTS 2024)
     "R12" to "SUP_ALIM",  // Subsídio Alimentação - Valor Fixo (PSG)
     "R14" to "SUP_TRAN",  // Subsidio transport
     "SAC" to "SUP_ALIM",  // Subsídio Alimentação Cartão (PRIMAVERA)
