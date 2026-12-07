@@ -1,7 +1,7 @@
 {
-  "versionCode": 37,
-  "versionName": "3.0.0",
+  "versionCode": 38,
+  "versionName": "3.0.1",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v3.0.0/app-github-release.apk",
-  "changelog": "Versão final da interface: separador Horas com ícone de relógio e barra inferior mais compacta, ecrãs sem vazio no topo, Conferência com as linhas completas e sem totais enganadores em semestres sem registos. O IRS retido no ano e a data de fecho passam a ser preenchidos ao importar o recibo. A Folga volta a poder ser marcada como ausência (troca de folga). Textos e contagens da Escala mais coerentes: turno substituído, fins de semana de férias e feriado de 1 de janeiro visível em dezembro."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v3.0.1/app-github-release.apk",
+  "changelog": "Correções ao recibo: as várias folhas do mesmo mês no PDF (como o subsídio de férias pago à parte) passam a ser somadas num só recibo; os subsídios de férias e de Natal passam a contar os meses do ano civil, e só as baixas de mais de 30 dias os reduzem; os meses sem tabela salarial já abrem; o código H21 (feriado trabalhado) é reconhecido; e a mensagem da importação desaparece ao mudar de mês."
 }
