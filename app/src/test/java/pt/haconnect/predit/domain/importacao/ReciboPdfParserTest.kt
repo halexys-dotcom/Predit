@@ -463,47 +463,176 @@ class ReciboPdfParserTest {
         assertEquals(13_546_500L, recibo.liquido)
     }
 
+    /**
+     * 3.0.1: a ICTS pagou Julho/2026 em duas folhas — a do mês (fecho 31/07) e a do subsídio de
+     * férias (fecho 21/07). O "Total" do PDF (2 111,75 / 273,16 / líquido 1 838,59) é a soma das
+     * duas, portanto são **um só pagamento** e não dois recibos à escolha: escolher a folha do mês
+     * deixava o subsídio de férias a 0 e a app continuava a estimá-lo nos meses seguintes.
+     */
     @Test
-    fun `fusao - ICTS Julho nao funde recibos com fechos diferentes`() {
-        val recibos = ler("recibo-julho-2026.txt")
-        val fundidos = fundirRecibos(recibos)
+    fun `fusao - ICTS Julho junta as duas folhas num so recibo`() {
+        val fundidos = fundirRecibos(ler("recibo-julho-2026.txt"))
 
-        assertEquals(2, fundidos.size)
-        // Ambos devem manter-se separados
-        assertNotEquals(fundidos[0].dataFecho, fundidos[1].dataFecho)
+        assertEquals(1, fundidos.size)
+        val recibo = fundidos.first()
+
+        assertEquals(YearMonth.of(2026, 7), recibo.mesReferencia)
+        assertEquals(dia(2026, 7, 31), recibo.dataFecho)      // o maior dos dois fechos
+        assertEquals(1_070_000L, recibo.irsRetidoAno)        // 107,00 acumulado, o mesmo nas duas
+        assertEquals(21_117_500L, recibo.totalAbonos)        // 2 111,75 = o Total do PDF
+        assertEquals(2_731_600L, recibo.totalDescontos)      // 273,16
+        assertEquals(18_385_900L, recibo.liquido)            // 1 838,59
+
+        // As linhas das duas folhas, todas: o vencimento da do mês e o subsídio da outra.
+        assertEquals(11_000_500L, recibo.valorDe("R01"))     // 1 100,05
+        assertEquals(8_276_200L, recibo.valorDe("R97"))      // 827,62 (subsídio de férias)
+        assertEquals("FERIAS", recibo.linha("R97").codigoInterno)
+
+        // O D01 aparece nas duas folhas e os dois valores contam (123,12 + 91,04 = 214,16).
+        assertEquals(
+            listOf(1_231_200L, 910_400L),
+            recibo.linhas.filter { it.codigoRecibo == "D01" }.map { it.valor }
+        )
+
+        // Os 18 dias de férias gozados entram uma vez cada (são informativas, mas não repetidas).
+        val feriasGozadas = recibo.linhas.filter { it.codigoRecibo == "F50" }
+        assertEquals(18, feriasGozadas.size)
+        assertEquals(18, feriasGozadas.map { it.data }.distinct().size)
+
+        assertTrue(
+            "Devia dizer que juntou as duas folhas: ${recibo.avisos}",
+            recibo.avisos.contains(
+                "Juntei 2 folhas de julho 2026 (fecho 21/07/2026 e 31/07/2026) num só recibo: " +
+                    "são o mesmo pagamento."
+            )
+        )
     }
 
+    /**
+     * 3.0.1: Março/2026 são três páginas do **mesmo** recibo — a lista de ausências transborda e
+     * cada página repete o cabeçalho e a grelha, mas só a primeira traz linhas com valor. As
+     * continuações não são vias repetidas (não têm linhas com valor): entram na fusão e os F02 das
+     * três contam-se todos.
+     */
     @Test
-    fun `fusao - ICTS Marco nao funde 3 vias`() {
-        val recibos = ler("recibo-marco-2026.txt")
-        val fundidos = fundirRecibos(recibos)
+    fun `fusao - ICTS Marco junta as continuacoes`() {
+        val folhas = ler("recibo-marco-2026.txt")
+        val fundidos = fundirRecibos(folhas)
 
-        assertEquals(3, fundidos.size)
+        assertEquals(1, fundidos.size)
+        val recibo = fundidos.first()
+
+        // As linhas com valor são as da 1.ª folha, pela mesma ordem.
+        val daPrimeira = folhas.first().linhas.filter { it.codigoInterno != null }
+        assertEquals(
+            daPrimeira.map { it.codigoRecibo },
+            recibo.linhas.filter { it.codigoInterno != null }.map { it.codigoRecibo }
+        )
+        assertEquals(2_587_000L, recibo.valorDe("R51"))      // 258,70 (complemento de baixa)
+
+        // Os F02 são um por dia de baixa: o número no recibo fundido é a soma das três páginas.
+        val f02Esperados = folhas.sumOf { folha -> folha.linhas.count { it.codigoRecibo == "F02" } }
+        assertTrue("Sem F02 nas folhas: $f02Esperados", f02Esperados > 0)
+        assertEquals(f02Esperados, recibo.linhas.count { it.codigoRecibo == "F02" })
+
+        // Os totais são os que o parser leu na folha que os traz (a PRIMAVERA só os escreve lá).
+        val comTotais = checkNotNull(folhas.firstOrNull { it.totalAbonos > 0L }) {
+            "nenhuma folha de Março traz o Total"
+        }
+        assertEquals(comTotais.totalAbonos, recibo.totalAbonos)
+        assertEquals(comTotais.totalDescontos, recibo.totalDescontos)
+        assertEquals(comTotais.liquido, recibo.liquido)
+
+        // Não houve duas folhas com linhas com valor: não é uma junção de pagamentos, não há aviso.
+        assertTrue(
+            "Não devia avisar de junção: ${recibo.avisos}",
+            recibo.avisos.none { it.startsWith("Juntei ") }
+        )
     }
 
     /**
      * A PSG imprime o suplemento do subsidio de Natal com o MESMO fecho da folha principal
-     * (31-05-2016 e 31-08-2016). As duas trazem linhas com valor, portanto nao sao folhas
-     * duplicadas: fundi-las perdia o recibo do mes (801,82) e ficava so o suplemento (54,30).
+     * (31-05-2016 e 31-08-2016). Sao duas folhas com linhas com valor, portanto nao sao vias
+     * repetidas: fundem-se somando tudo — o recibo do mes (801,82) **e** o suplemento (54,30).
+     * Antes da 3.0.1 ficavam separadas e escolher uma perdia a outra.
      */
     @Test
-    fun `fusao - PSG nao funde suplemento com o mesmo fecho`() {
+    fun `fusao - PSG soma o suplemento com o mesmo fecho`() {
         val principal = reciboDeTeste(pagina = 1, totalAbonos = 8_018_200L, liquido = 6_802_600L)
         val suplemento = reciboDeTeste(pagina = 2, totalAbonos = 543_000L, liquido = 475_700L)
 
         val fundidos = fundirRecibos(listOf(principal, suplemento))
 
+        assertEquals(1, fundidos.size)
+        val recibo = fundidos.first()
+        assertEquals(8_561_200L, recibo.totalAbonos)   // 801,82 + 54,30 = 856,12
+        assertEquals(7_278_300L, recibo.liquido)       // 680,26 + 47,57 = 727,83
+
+        // As duas linhas com valor ficam as duas: sao dois pagamentos, nao uma repeticao.
+        assertEquals(
+            listOf(8_018_200L, 543_000L),
+            recibo.linhas.filter { it.codigoRecibo == "R01" }.map { it.valor }
+        )
+    }
+
+    /**
+     * 3.0.1: a via repetida (Original + Duplicado) sai **inteira**, com os totais: o recibo fundido
+     * de duas folhas iguais vale o de uma folha, nao o dobro. Se as linhas fossem somadas, o mes
+     * levava dois vencimentos.
+     */
+    @Test
+    fun `fusao - via repetida conta uma vez`() {
+        val original = reciboDeTeste(pagina = 1, totalAbonos = 8_018_200L, liquido = 6_802_600L)
+        val duplicado = original.copy(pagina = 2)
+
+        val fundidos = fundirRecibos(listOf(original, duplicado))
+
+        assertEquals(1, fundidos.size)
+        val recibo = fundidos.first()
+        assertEquals(8_018_200L, recibo.totalAbonos)   // e nao 16 036 400
+        assertEquals(6_802_600L, recibo.liquido)       // e nao 13 605 200
+        assertEquals(1, recibo.linhas.count { it.codigoRecibo == "R01" })
+        assertTrue(
+            "Uma via repetida nao e uma juncao de pagamentos: ${recibo.avisos}",
+            recibo.avisos.none { it.startsWith("Juntei ") }
+        )
+    }
+
+    /**
+     * 3.0.1: a chave do grupo e (empresa, mes) — dois meses diferentes continuam a ser dois
+     * recibos, e o seletor volta a aparecer. A lista sai pela ordem cronologica do fecho, seja qual
+     * for a ordem do PDF.
+     */
+    @Test
+    fun `fusao - meses diferentes ficam separados`() {
+        val junho = reciboDeTeste(
+            pagina = 1, totalAbonos = 8_018_200L, liquido = 6_802_600L, mes = YearMonth.of(2016, 6)
+        )
+        val julho = reciboDeTeste(
+            pagina = 2, totalAbonos = 7_000_000L, liquido = 6_000_000L, mes = YearMonth.of(2016, 7)
+        )
+
+        val fundidos = fundirRecibos(listOf(julho, junho))
+
         assertEquals(2, fundidos.size)
-        assertEquals(listOf(8_018_200L, 543_000L), fundidos.map { it.totalAbonos })
+        assertEquals(YearMonth.of(2016, 6), fundidos[0].mesReferencia)
+        assertEquals(dia(2016, 6, 30), fundidos[0].dataFecho)
+        assertEquals(YearMonth.of(2016, 7), fundidos[1].mesReferencia)
+        assertEquals(listOf(8_018_200L, 7_000_000L), fundidos.map { it.totalAbonos })
     }
 
     /** Um recibo mínimo com uma linha R01 — o suficiente para a fusão ver "tem linhas". */
-    private fun reciboDeTeste(pagina: Int, totalAbonos: Long, liquido: Long): ReciboImportado =
+    private fun reciboDeTeste(
+        pagina: Int,
+        totalAbonos: Long,
+        liquido: Long,
+        mes: YearMonth = YearMonth.of(2016, 5)
+    ): ReciboImportado =
         ReciboImportado(
             pagina = pagina,
             empresaEmissora = "PSG - SEGURANÇA PRIVADA, SA",
-            mesReferencia = YearMonth.of(2016, 5),
-            dataFecho = LocalDate.of(2016, 5, 31).toEpochDay(),
+            mesReferencia = mes,
+            dataFecho = mes.atEndOfMonth().toEpochDay(),
             vencimentoBase = 0L,
             vencimentoHora = 0L,
             numDiasUteis = null,
@@ -528,5 +657,6 @@ class ReciboPdfParserTest {
             codigosDesconhecidos = emptyList()
         )
 }
+
 
 

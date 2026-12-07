@@ -44,11 +44,13 @@ data class LinhaReciboImportada(
 )
 
 /**
- * Um recibo lido de UMA página de PDF.
+ * Um recibo lido de UMA página de PDF — uma folha.
  *
  * Um PDF com duas páginas devolve **dois** recibos: é o caso do recibo de Julho, que traz
  * a folha principal (Data Fecho 31/07/2026) e um suplemento (Data Fecho 21/07/2026) para o
- * mesmo mês. Quem escolhe qual importar é a UI (27d); o parser não adivinha.
+ * mesmo mês. O parser não adivinha nem junta nada — quem junta as folhas do mesmo pagamento
+ * num só recibo é [fundirRecibos] (3.0.1), e a UI (27d) só escolhe quando sobram recibos de
+ * meses ou de empresas diferentes.
  */
 data class ReciboImportado(
     val pagina: Int,
