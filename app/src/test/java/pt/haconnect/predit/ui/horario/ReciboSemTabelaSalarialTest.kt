@@ -22,6 +22,10 @@ import java.time.YearMonth
  * A decisão está em [estadoSemTabelaSalarial], função pura: estimado a 0,00 em todas as rubricas
  * (não se chama o estimador sem parâmetros nem se usam os de outro ano), real editável, totais
  * reais certos — os descontos saem do líquido — e a nota do topo.
+ *
+ * 3.0.1-C: a lista do mês passou a ser a mesma dos outros meses ([separarRubricas]): só as linhas
+ * com valor, e o resto no "+ Adicionar rubrica · N escondidas a 0,00 €" — antes o catálogo inteiro
+ * abria a 0,00, com as `ACR_NOT_*` esbatidas. É o último teste desta classe.
  */
 class ReciboSemTabelaSalarialTest {
 
@@ -31,7 +35,11 @@ class ReciboSemTabelaSalarialTest {
         rubrica(ID_VENC, "VENC", 1),
         rubrica(ID_FERIAS, "FERIAS", 15),
         rubrica(ID_D01, "D01", 20),
-        rubrica(ID_ATRASO, "ATRASO", 25)
+        rubrica(ID_ATRASO, "ATRASO", 25),
+        // As duas rubricas de conferência desligada do catálogo semeado (3.0.1-A): a zero não
+        // dizem nada, mas continuam a poder ser escritas à mão pelo "+ Adicionar rubrica".
+        rubrica(ID_ACR_NOT_FER, "ACR_NOT_FER", 30, ativaConferencia = false),
+        rubrica(ID_ACR_NOT_DESC, "ACR_NOT_DESC", 31, ativaConferencia = false)
     )
 
     @Test
@@ -118,7 +126,7 @@ class ReciboSemTabelaSalarialTest {
         val estado = estado(edicoes = emptyMap())
 
         assertEquals(
-            listOf("VENC", "FERIAS", "D01", "ATRASO"),
+            listOf("VENC", "FERIAS", "D01", "ATRASO", "ACR_NOT_FER", "ACR_NOT_DESC"),
             estado.rubricasDoCatalogo.map { it.codigo }
         )
         assertEquals(rubricas.size, estado.linhas.size)
@@ -132,6 +140,60 @@ class ReciboSemTabelaSalarialTest {
             textoAvisoSemTabelaSalarial(YearMonth.of(2023, 11))
         )
     }
+
+    /**
+     * 3.0.1-C: antes de importar não há nada para conferir. A lista abre vazia e as rubricas ficam
+     * todas no "+ Adicionar rubrica": o ecrã mostra a nota, o cartão e a lista das escondidas.
+     */
+    @Test
+    fun `sem tabela e sem real o ecra mostra so a nota o cartao e o Adicionar`() {
+        val separadas = separarRubricas(linhasDoEcra(estado(edicoes = emptyMap())))
+
+        assertTrue("sem real escrito não há linha nenhuma à vista", separadas.comValor.isEmpty())
+        // O que `linhasVisiveis` não esconde por regra do mês continua a poder ser pedido.
+        assertEquals(
+            listOf("VENC", "D01", "ACR_NOT_FER", "ACR_NOT_DESC"),
+            separadas.escondidas.map { it.codigo }
+        )
+    }
+
+    /**
+     * Três linhas com valor dão três visíveis — e o resto fica escondido a 0,00 €, na lista do
+     * "+ Adicionar rubrica", como em qualquer outro mês. É esta a diferença para a 3.0.1-B, em que o
+     * catálogo inteiro (as `ACR_NOT_*` incluídas) abria a 0,00.
+     */
+    @Test
+    fun `sem tabela as linhas com valor aparecem e o resto fica escondido`() {
+        val estado = estado(
+            edicoes = mapOf(
+                ID_VENC to Edicao("1 000,00", 10_000_000L),
+                ID_FERIAS to Edicao("850,00", 8_500_000L),
+                ID_D01 to Edicao("110,00", 1_100_000L)
+            )
+        )
+
+        val separadas = separarRubricas(linhasDoEcra(estado))
+
+        // O subsídio de férias aparece pelo valor que o recibo traz (rede de segurança de
+        // `linhasVisiveis`), mesmo num mês em que o calendário não o justifica; as ausências a 0,00
+        // saem do ecrã de vez (não vão para o "+ Adicionar": são informativas).
+        assertEquals(listOf("VENC", "FERIAS", "D01"), separadas.comValor.map { it.codigo })
+        assertEquals(listOf("ACR_NOT_FER", "ACR_NOT_DESC"), separadas.escondidas.map { it.codigo })
+    }
+
+    /**
+     * O primeiro dos dois filtros do ecrã, com os sinais do estado — o mesmo que o
+     * `ConferenciaReciboScreen` faz antes de [separarRubricas]. Fica aqui para o teste correr a
+     * lista pela ordem certa, e não só a segunda metade.
+     */
+    private fun linhasDoEcra(estado: ReciboUiState): List<LinhaConferencia> = linhasVisiveis(
+        estado.linhas,
+        estado.temFeriado,
+        estado.mostrarSubsidioNatal,
+        estado.mostrarSubsidioFerias,
+        estado.mostrarSubsidioFuncao,
+        estado.mostrarSindicato
+    )
 
     private fun estado(
         edicoes: Map<Long, Edicao>,
@@ -148,7 +210,7 @@ class ReciboSemTabelaSalarialTest {
         mensagemErro = null
     )
 
-    private fun rubrica(id: Long, codigo: String, ordem: Int) = Rubrica(
+    private fun rubrica(id: Long, codigo: String, ordem: Int, ativaConferencia: Boolean = true) = Rubrica(
         id = id,
         codigo = codigo,
         nome = codigo,
@@ -156,7 +218,7 @@ class ReciboSemTabelaSalarialTest {
         incideIRS = false,
         incideSindicato = false,
         tipoCalculo = "DERIVADO",
-        ativaConferencia = true,
+        ativaConferencia = ativaConferencia,
         ordem = ordem
     )
 
@@ -188,6 +250,8 @@ class ReciboSemTabelaSalarialTest {
         const val ID_FERIAS = 15L
         const val ID_D01 = 20L
         const val ID_ATRASO = 25L
+        const val ID_ACR_NOT_FER = 30L
+        const val ID_ACR_NOT_DESC = 31L
 
         /** 30/04/2024 e 107,00 € acumulados no ano. */
         val DATA_FECHO: Long = LocalDate.of(2024, 4, 30).toEpochDay()

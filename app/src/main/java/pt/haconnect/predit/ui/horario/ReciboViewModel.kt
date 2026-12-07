@@ -427,6 +427,37 @@ internal fun linhaConferenciaSemEstimativa(
 ).copy(natureza = naturezaDaRubrica(rubrica.codigo))
 
 /**
+ * A mensagem da importação e os avisos do parser, com o mês em que nasceram (3.0.1-C).
+ *
+ * Viviam em duas flows sem mês nenhum e ninguém as limpava ao navegar: o "Recibo de Abril 2024
+ * (...) importado." ficava à vista em Julho e Agosto de 2026, e os avisos do parser iam atrás.
+ * Com o mês agarrado ao texto, "ainda vale?" passa a ser uma comparação.
+ */
+internal data class MensagensDaImportacao(
+    /** O mês visível quando a mensagem foi escrita, na chave da app (`2024-04`). */
+    val anoMes: String,
+    /** O aviso curto da importação ([ReciboUiState.mensagemImportacao]). */
+    val mensagem: String? = null,
+    /** Os avisos do parser e os de desconto ([ReciboUiState.avisosImportacao]). */
+    val avisos: List<String> = emptyList()
+)
+
+/**
+ * As mensagens da importação que ainda dizem respeito ao mês visível (3.0.1-C).
+ *
+ * O `moverMes` e o `irParaHoje` passaram a limpar as três mensagens (mensagem, avisos e erro), mas
+ * esta comparação fica como rede de segurança: um texto de outro mês não se desenha, mesmo que
+ * alguém mexa no mês por um caminho novo que não limpe nada.
+ *
+ * Função pura porque o ViewModel não se constrói num teste de JVM (`viewModelScope` e repositórios
+ * do Room) — como [linhasVisiveis] e [estadoSemTabelaSalarial].
+ */
+internal fun mensagensQueAindaValem(
+    mensagens: MensagensDaImportacao?,
+    anoMes: String
+): MensagensDaImportacao? = mensagens?.takeIf { it.anoMes == anoMes }
+
+/**
  * O ecrã de conferência num mês **sem tabela salarial do CCT** (3.0.1-B).
  *
  * As tabelas semeadas começam a 01/01/2025, por isso qualquer mês de 2024 caía em
@@ -443,9 +474,10 @@ internal fun linhaConferenciaSemEstimativa(
  * O cabeçalho (data de fecho, IRS retido, nota) e o "Guardar" funcionam como nos outros meses: o
  * que se grava é o real conferido, com o estimado a 0,00 ao lado.
  *
- * Os subsídios e o sindicato ficam com as linhas escondidas a 0,00, como nos meses em que o
- * calendário não os justifica; se o recibo trouxer valor, a rede de segurança de [linhasVisiveis]
- * mostra-os.
+ * 3.0.1-C: o ecrã separa as linhas como em qualquer outro mês ([separarRubricas]). Como o estimado
+ * é 0,00 em todas, o mês abre só com a nota, o cartão e o "+ Adicionar rubrica · N escondidas a
+ * 0,00 €", e cada rubrica aparece quando o recibo lhe der valor — importada do PDF ou escrita à mão
+ * depois de a pedir. (Na 3.0.1-B o catálogo aparecia inteiro a 0,00, com as `ACR_NOT_*` esbatidas.)
  *
  * Função pura (sem base de dados e sem Compose) para o teste a poder fixar em JUnit — como
  * [linhasVisiveis] e [linhaConferencia].
@@ -825,14 +857,16 @@ class ReciboViewModel(
     )
 
     /**
-     * 28j: os sinais da importação que não dependem do mês, agrupados. O `combine` só tem
-     * sobrecargas tipadas até 5 fluxos: agrupados, o `uiState` continua a ter uma lambda de
-     * tipos explícitos em vez do `Array<Any?>` da versão vararg.
+     * 28j: os sinais da importação agrupados — o `combine` só tem sobrecargas tipadas até 5 fluxos,
+     * e agrupados o `uiState` continua a ter uma lambda de tipos explícitos em vez do `Array<Any?>`
+     * da versão vararg.
+     *
+     * 3.0.1-C: a mensagem e os avisos vêm juntos, com o mês em que nasceram, para o `uiState` poder
+     * decidir se ainda valem para o mês à vista ([mensagensQueAindaValem]).
      */
     private data class ImportacaoUi(
         val recibosParaEscolher: List<InfoRecibo>,
-        val mensagemImportacao: String?,
-        val avisosImportacao: List<String>
+        val mensagens: MensagensDaImportacao?
     )
 
     private val _anoMesAtual = MutableStateFlow(YearMonth.now())
@@ -846,10 +880,11 @@ class ReciboViewModel(
     // não depende do mês nem da base de dados, e assim não há um `_uiState` mutável paralelo.
     private val _seletorDeReciboAberto = MutableStateFlow(false)
     private val _recibosParaEscolher = MutableStateFlow<List<InfoRecibo>>(emptyList())
-    private val _mensagemImportacao = MutableStateFlow<String?>(null)
-    // 28j: avisos do parser sobre o recibo lido (baixa total, cabeçalho ilegível...). Vivem ao
-    // lado da mensagem porque são vários e a UI mostra-os por baixo dela.
-    private val _avisosImportacao = MutableStateFlow<List<String>>(emptyList())
+    // 3.0.1-C: a mensagem da importação e os avisos do parser passaram a viver juntos, com o mês em
+    // que nasceram — antes eram duas flows sem mês e ficavam à vista ao navegar (o "Recibo de Abril
+    // 2024 (...) importado." em Julho de 2026). Continuam fora do `estadoDoMes` (não vêm da base de
+    // dados), mas o `uiState` só os mostra quando o mês da mensagem é o do estado que está a montar.
+    private val _mensagensDaImportacao = MutableStateFlow<MensagensDaImportacao?>(null)
     private val _recibosImportados = MutableStateFlow<List<ReciboImportado>>(emptyList())
 
     // 28c: enquanto não for nulo, o recibo importado tem códigos por mapear e ainda não foi
@@ -906,17 +941,21 @@ class ReciboViewModel(
     val uiState: StateFlow<ReciboUiState> = combine(
         estadoDoEcra,
         _seletorDeReciboAberto,
-        combine(_recibosParaEscolher, _mensagemImportacao, _avisosImportacao) { recibos, mensagem, avisos ->
-            ImportacaoUi(recibos, mensagem, avisos)
+        combine(_recibosParaEscolher, _mensagensDaImportacao) { recibos, mensagens ->
+            ImportacaoUi(recibos, mensagens)
         },
         _mapeamentoPendente,
         _reciboSemMesPendente
     ) { base, seletorAberto, importacao, mapeamentoPendente, reciboSemMes ->
+        // 3.0.1-C: uma mensagem da importação pertence ao mês em que foi escrita. Aqui compara-se
+        // com o mês do estado que está a ser montado — o clear do `moverMes` já devia bastar, mas
+        // assim nenhum caminho novo que mexa no mês faz reaparecer o texto de outro mês.
+        val mensagens = mensagensQueAindaValem(importacao.mensagens, base.anoMes)
         base.copy(
             seletorDeReciboAberto = seletorAberto,
             recibosParaEscolher = importacao.recibosParaEscolher,
-            mensagemImportacao = importacao.mensagemImportacao,
-            avisosImportacao = importacao.avisosImportacao,
+            mensagemImportacao = mensagens?.mensagem,
+            avisosImportacao = mensagens?.avisos.orEmpty(),
             mapeamentoPendente = mapeamentoPendente,
             confirmarReciboSemMes = reciboSemMes != null
         )
@@ -1334,8 +1373,7 @@ class ReciboViewModel(
         if (mesDoRecibo != null && mesDoRecibo != mesVisivel) {
             _mensagemErro.value = "O recibo é de ${formatarAnoMes(mesDoRecibo)}, mas estás no mês " +
                 "${formatarAnoMes(mesVisivel)}. Navega para o mês correto antes de importar."
-            _mensagemImportacao.value = null
-            _avisosImportacao.value = emptyList()
+            limparMensagemDaImportacao()
             return
         }
 
@@ -1464,8 +1502,7 @@ class ReciboViewModel(
         // rubrica: aí não há onde escrever o valor sem o somar ao líquido em vez de o tirar.
         if (descontosSemRubrica.isNotEmpty()) {
             _mensagemErro.value = mensagemDescontoDesconhecido(descontosSemRubrica)
-            _mensagemImportacao.value = null
-            _avisosImportacao.value = emptyList()
+            limparMensagemDaImportacao()
             return
         }
 
@@ -1493,7 +1530,7 @@ class ReciboViewModel(
         // Fase 28b: a empresa vem do rodapé e é o que identifica de onde é o recibo quando o
         // utilizador tem mais do que uma.
         val empresa = recibo.empresaEmissora?.let { " ($it)" } ?: ""
-        _mensagemImportacao.value = if (naoReconhecidas.isEmpty()) {
+        val mensagem = if (naoReconhecidas.isEmpty()) {
             "Recibo de $mes$empresa importado."
         } else {
             "Recibo de $mes$empresa importado. ${naoReconhecidas.size} rubrica(s) sem correspondência."
@@ -1502,17 +1539,55 @@ class ReciboViewModel(
         // 28j: os avisos do parser sobem à UI (é por eles que o utilizador percebe porque é que
         // num mês de baixa total o VENC ficou a 0,00 e o mês fecha pelo complemento R51). Os
         // avisos de desconto (OUTROS_DESC) juntam-se-lhes, sem repetir o mesmo texto.
-        _avisosImportacao.value = (recibo.avisos + avisosDesconto).distinct()
+        registarMensagemDaImportacao(
+            mensagem = mensagem,
+            avisos = (recibo.avisos + avisosDesconto).distinct()
+        )
     }
 
     // --- comandos ------------------------------------------------------------
 
+    /**
+     * 3.0.1-C: escreve a mensagem da importação e os avisos do parser **agarrados ao mês visível**.
+     *
+     * Antes eram duas flows separadas (`_mensagemImportacao`, `_avisosImportacao`) e ninguém as
+     * datava: o "Recibo de Abril 2024 (...) importado." continuava à vista em Julho e Agosto de
+     * 2026. Os dois valores nascem sempre juntos (mensagem, e os seus avisos), por isso passam a ser
+     * um só — e mudam de mês quando o mês muda.
+     */
+    private fun registarMensagemDaImportacao(mensagem: String?, avisos: List<String> = emptyList()) {
+        _mensagensDaImportacao.value = MensagensDaImportacao(
+            anoMes = chaveDe(_anoMesAtual.value),
+            mensagem = mensagem,
+            avisos = avisos
+        )
+    }
+
+    /** Apaga a mensagem e os avisos: eram do recibo que estava a ser importado. */
+    private fun limparMensagemDaImportacao() {
+        _mensagensDaImportacao.value = null
+    }
+
+    /**
+     * 3.0.1-C: o que era do mês anterior não fica no ecrã.
+     *
+     * Chamado ao mudar de mês, onde as três mensagens passam a mentir ao mesmo tempo: a mensagem da
+     * importação e os avisos do parser são do recibo que se leu, e o erro é de um campo daquele mês
+     * ("Valor inválido: ..."). A comparação de [mensagensQueAindaValem] é a segunda linha de defesa.
+     */
+    private fun limparMensagensDoMes() {
+        _mensagemErro.value = null
+        limparMensagemDaImportacao()
+    }
+
     fun moverMes(delta: Int) {
         _anoMesAtual.update { it.plusMonths(delta.toLong()) }
+        limparMensagensDoMes()
     }
 
     fun irParaHoje() {
         _anoMesAtual.value = YearMonth.now()
+        limparMensagensDoMes()
     }
 
     // --- 27d: importação do recibo em PDF ------------------------------------
@@ -1523,9 +1598,9 @@ class ReciboViewModel(
      */
     fun importarRecibo(uri: Uri, context: Context) {
         viewModelScope.launch {
-            _mensagemImportacao.value = null
-            // 28j: sem isto, um recibo importado a seguir a outro arrastava os avisos do anterior.
-            _avisosImportacao.value = emptyList()
+            // 28j: sem isto, um recibo importado a seguir a outro arrastava a mensagem e os avisos
+            // do anterior (3.0.1-C: agora são um só valor, com o mês).
+            limparMensagemDaImportacao()
             val blocos = extrairBlocosPdf(uri, context)
             if (blocos.isEmpty()) {
                 _mensagemErro.value = "Não foi possível ler o PDF."
@@ -1585,8 +1660,7 @@ class ReciboViewModel(
     /** A3: o utilizador não confirmou o mês — o recibo não é aplicado. */
     fun cancelarReciboSemMes() {
         _reciboSemMesPendente.value = null
-        _mensagemImportacao.value = "Importação cancelada."
-        _avisosImportacao.value = emptyList()
+        registarMensagemDaImportacao(mensagem = "Importação cancelada.")
     }
 
     /**
@@ -1601,9 +1675,8 @@ class ReciboViewModel(
     /** 28c: o utilizador desistiu — o recibo pendente não chega a ser aplicado. */
     fun cancelarMapeamento() {
         _mapeamentoPendente.value = null
-        _mensagemImportacao.value = "Importação cancelada."
         // 28j: o recibo não chegou a ser aplicado — os avisos do parser também não ficam no ecrã.
-        _avisosImportacao.value = emptyList()
+        registarMensagemDaImportacao(mensagem = "Importação cancelada.")
     }
 
     /**
@@ -1628,8 +1701,7 @@ class ReciboViewModel(
             if (descontosInvalidos.isNotEmpty()) {
                 _mapeamentoPendente.value = null
                 _mensagemErro.value = mensagemDescontoDesconhecido(descontosInvalidos)
-                _mensagemImportacao.value = null
-                _avisosImportacao.value = emptyList()
+                limparMensagemDaImportacao()
                 return@launch
             }
 

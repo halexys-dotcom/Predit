@@ -130,18 +130,19 @@ fun ConferenciaReciboScreen(
     // v2.6 (fase 3): o catálogo do mês passa por dois filtros independentes. O primeiro é o de
     // sempre (linhasVisiveis: o que faz sentido neste mês) e não se toca; o segundo é só de desenho
     // — esconde as rubricas a 0,00 € nas duas colunas para o líquido caber no ecrã sem deslizar.
-    // 3.0.1-B: num mês sem tabela salarial o segundo filtro não entra — ver rubricasDoEcra.
-    val visiveis = linhasVisiveis(
-        uiState.linhas,
-        uiState.temFeriado,
-        uiState.mostrarSubsidioNatal,
-        uiState.mostrarSubsidioFerias,
-        uiState.mostrarSubsidioFuncao,
-        uiState.mostrarSindicato
-    )
-    val separadas = rubricasDoEcra(
-        linhas = visiveis,
-        semTabelaSalarial = uiState.semTabelaSalarial,
+    // 3.0.1-C: o mês sem tabela salarial usa a **mesma** separação dos outros. Antes o catálogo
+    // aparecia inteiro a 0,00 (com as ACR_NOT_* esbatidas); agora abre só com a nota, o cartão e o
+    // "+ Adicionar rubrica · N escondidas a 0,00 €", e cada linha aparece quando o recibo lhe der
+    // valor — importado do PDF ou escrito à mão depois de a pedir.
+    val separadas = separarRubricas(
+        linhas = linhasVisiveis(
+            uiState.linhas,
+            uiState.temFeriado,
+            uiState.mostrarSubsidioNatal,
+            uiState.mostrarSubsidioFerias,
+            uiState.mostrarSubsidioFuncao,
+            uiState.mostrarSindicato
+        ),
         adicionadas = adicionadas.toSet()
     )
     Scaffold(
@@ -358,6 +359,10 @@ fun ConferenciaReciboScreen(
                             modifier = Modifier.testTag("aviso-importacao")
                         )
                     }
+
+                    // 3.0.1-C: os avisos do parser continuam no estado ([ReciboUiState.avisosImportacao],
+                    // para os testes de `mensagensQueAindaValem`), mas não se desenham — o ecrã mostra
+                    // só a `mensagemImportacao`, como antes da ronda. Desenhá-los foi revertido a pedido.
 
                     // v2.6 (fase 3, ronda 3): o cartão abre em "— / por conferir" enquanto o mês não
                     // estiver gravado e o utilizador não tiver escrito (ou importado) nenhum real. Num
