@@ -280,7 +280,7 @@ internal fun mostrarSubsidioNatal(
  * O subsídio paga-se uma vez por ano, mas não sempre de uma vez: há empresas que o pagam em duas
  * prestações ou em duodécimos. Somam-se os `valorReal` da rubrica FERIAS gravados nos meses
  * anteriores do ano e o estimador fica com o que falta receber
- * (`direito até ao fim do mês − este total`), nunca abaixo de zero. Em outubro de 2026 o subsídio
+ * (`direito do ano − este total`), nunca abaixo de zero. Em outubro de 2026 o subsídio
  * tinha sido pago todo em julho: a soma dá o direito e a estimativa cai a 0,00 — e a linha esconde-se
  * ([mostrarSubsidioFerias]). Com metade do subsídio anual pago, a estimativa já não cresce: o
  * subsídio considera-se liquidado ([pt.haconnect.predit.domain.calc.subsidioFeriasLiquidado]) e fica

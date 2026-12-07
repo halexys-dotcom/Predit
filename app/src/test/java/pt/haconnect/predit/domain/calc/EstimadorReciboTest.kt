@@ -418,18 +418,18 @@ class EstimadorReciboTest {
         // (so a baixa corta o VENC; aqui so ha ferias.)
         assertEquals(11_379_800L, est.valor("VENC"))
 
-        // Férias marcadas: o subsídio de férias passa a ser estimado. De 1 de janeiro a 31 de
-        // agosto vão 243 dias dos 365 do ano, e não há baixa nenhuma: 1 137,98 × 243 ÷ 365 =
-        // 757,6141 EUR. As FÉRIAS não descontam — são tempo de serviço pago, como no VENC.
-        assertEquals(7_576_141L, est.valor("FERIAS"))
+        // Férias marcadas: o subsídio de férias passa a ser estimado. Não há baixa nenhuma e a
+        // admissão é de 2020: os 12 meses do ano civil dão o direito inteiro — 1 137,98 € —, seja
+        // qual for o mês em que o subsídio é pago (regra 2026-12-07). As FÉRIAS não descontam —
+        // são tempo de serviço pago, como no VENC.
+        assertEquals(11_379_800L, est.valor("FERIAS"))
 
         // Base de incidencia: 1 137,98 + 32,99 = 1 170,97 EUR (o cartao de refeicao nao incide),
-        // mais o subsídio de férias, que paga SS no mês em que é pago.
-        assertEquals(2_121_443L, est.valor("D01"))      // 11% de 1 928,58 EUR = 212,14 EUR
-        // O IRS do subsídio é autónomo e 758,65 EUR fica abaixo do 1.º escalão da tabela I
-        // (920 EUR): o D02 é o do mês, sem subsídio, como em T1.
-        // 1 170,97 EUR cai no 4. escalao da tabela I: 21,20% - 158,18 - 2 x 21,43 = 47,21 EUR.
-        assertEquals(472_057L, est.valor("D02"))
+        // mais o subsídio de férias, que paga SS e IRS no mês em que é pago.
+        assertEquals(2_539_845L, est.valor("D01"))      // 11% de 1 928,58 + 1 137,98 = 2 308,95
+        // O IRS do subsídio é autónomo: 1 137,98 € são 41,09 € de retenção, somados aos 47,21 € do
+        // mês (o mesmo cálculo autónomo que o T42 faz para os 1 137,98 € do Natal).
+        assertEquals(882_986L, est.valor("D02"))        // 410 929 + 472 057
         assertEquals(113_798L, est.valor("D04"))        // 1% do VENC = 11,38 EUR
     }
 
@@ -487,11 +487,11 @@ class EstimadorReciboTest {
      * o que já tinha sido pago: um remanescente que ninguém vai receber.
      *
      * O cenário é o mesmo das férias de agosto de 2026 (T8): vencimento base do CCT de 1 137,98 €,
-     * admissão em 2020, férias de 10 a 24 marcadas. O **direito até ao fim de agosto** é o que a app
-     * estima para o subsídio pago nesse mês — 757,61 € (`calcularSubsidioProporcional`, 243 de 365
-     * dias) — e o direito do ano inteiro é o próprio vencimento base, 1 137,98 €, logo **metade são
-     * 568,99 €**. O recibo real de outubro de 2026 trazia 827,62 €, valor que a app aceita como real
-     * ([ContextoEstimativa.feriasMil]) em vez de o estimar.
+     * admissão em 2020, férias de 10 a 24 marcadas. O **direito** é agora o do ano civil inteiro
+     * seja qual for o mês do pagamento (regra 2026-12-07, [subsidioFeriasDoAno]): 12 meses com
+     * serviço, sem baixa longa — o próprio vencimento base, 1 137,98 € —, logo **metade são
+     * 568,99 €**. O recibo real de outubro de 2026 trazia 827,62 € (16/22 do vencimento base),
+     * valor que a app aceita como real ([ContextoEstimativa.feriasMil]) em vez de o estimar.
      *
      * As férias continuam a cortar o subsídio de alimentação e o transporte em qualquer cenário —
      * o pagamento do subsídio não mexe nisso.
@@ -519,8 +519,8 @@ class EstimadorReciboTest {
         )
     }
 
-    /** Direito ao subsídio de férias até ao fim de agosto de 2026, em 1/10000 €: 757,61 € (T8). */
-    private val direitoFeriasAteAgosto = 7_576_141L
+    /** Direito ao subsídio de férias do ano civil de 2026, em 1/10000 €: 1 137,98 € (T8). */
+    private val direitoFeriasDoAno = 11_379_800L
 
     /** Metade do direito ao subsídio de um ano inteiro (1 137,98 € ÷ 2), em 1/10000 €: 568,99 €. */
     private val metadeDoSubsidioAnual = 5_689_900L
@@ -530,12 +530,12 @@ class EstimadorReciboTest {
      * dezembro.
      *
      * O caso do utilizador, ao cêntimo: em 2026 o Natal foi pago em novembro — 758,65 € no recibo
-     * desse mês, a antecipação do Despacho n.º 12523-A/2026 — e o direito do ano, com a baixa de 1
-     * de janeiro a 24 de maio (144 dias), são 221 dos 365 dias: 1 137,98 € × 221 ÷ 365 = 689,02 €.
-     * A app estimava outra vez os 689,02 € em dezembro, e a linha de Natal, a SS e o IRS autónomo do
-     * mês ficavam inflacionados com dinheiro que já tinha entrado.
+     * desse mês, a antecipação do Despacho n.º 12523-A/2026 — e o direito do ano, com a baixa longa
+     * que só acaba a 24 de maio, são os **8 meses com serviço** (maio a dezembro) da regra de
+     * 2026-12-07: 1 137,98 € × 8 ÷ 12 = 758,6533 €, 758,65 € ao cêntimo. O pago cobre o direito e
+     * dezembro não estima nada.
      *
-     * Dezembro de 2026, 22 dias úteis como no T42, com a baixa que dá o direito de 689,02 €. A regra
+     * Dezembro de 2026, 22 dias úteis como no T42, com a baixa que dá o direito de 758,65 €. A regra
      * é a das férias (T53 a T57), com o limiar do Natal: o subsídio fecha quando o que já foi pago
      * cobre o direito inteiro ([subsidioNatalLiquidado]) e, até lá, o estimado é o que falta
      * ([natalEmFalta]). O valor do recibo do próprio mês, se vier, prevalece sempre
@@ -563,16 +563,14 @@ class EstimadorReciboTest {
         )
     }
 
-    /** Direito ao subsídio de Natal do ano no cenário do Hugo, em 1/10000 €: 689,02 €. */
-    private val direitoNatalDoAno = 6_890_235L
+    /** Direito ao subsídio de Natal do ano no cenário do Hugo, em 1/10000 €: 758,65 €. */
+    private val direitoNatalDoAno = 7_586_500L
 
     @Test
     fun `T53 - subsidio de ferias pago na totalidade nao tem nada a estimar`() {
-        val est = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = direitoFeriasAteAgosto))
+        val est = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = direitoFeriasDoAno))
 
-        // Direito 757,61 − já pago 757,61 = 0,00 — e 757,61 já passou de metade do subsídio anual,
-        // por isso o subsídio está liquidado de qualquer forma. Sem subsídio não há SS nem IRS
-        // autónomo dele.
+        // Direito 1 137,98 − já pago 1 137,98 = 0,00. Sem subsídio não há SS nem IRS autónomo dele.
         assertEquals(0L, est.valor("FERIAS"))
         // As férias continuam a cortar o cartão e o transporte.
         assertEquals(863_500L, est.valor("SUP_ALIM"))   // (22 − 11) × 7,85 €
@@ -584,8 +582,8 @@ class EstimadorReciboTest {
         val est = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = 4_000_000L))
 
         // Primeira prestação paga em julho (400,00 € = 35 % do subsídio anual): ainda abaixo de
-        // metade, por isso o que falta é 757,61 − 400,00 = 357,61 €.
-        assertEquals(3_576_141L, est.valor("FERIAS"))
+        // metade, por isso o que falta é 1 137,98 − 400,00 = 737,98 €.
+        assertEquals(7_379_800L, est.valor("FERIAS"))
         assertEquals(863_500L, est.valor("SUP_ALIM"))
     }
 
@@ -593,8 +591,8 @@ class EstimadorReciboTest {
     fun `T55 - subsidio de ferias sem nada pago estima o direito do ano`() {
         val est = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = 0L))
 
-        // Nada pago: o direito até ao fim do mês, como antes desta regra (T8).
-        assertEquals(direitoFeriasAteAgosto, est.valor("FERIAS"))
+        // Nada pago: o direito do ano civil, como no T8 — o mês do pagamento não muda o valor.
+        assertEquals(direitoFeriasDoAno, est.valor("FERIAS"))
     }
 
     /**
@@ -615,28 +613,28 @@ class EstimadorReciboTest {
         assertEquals(0L, acima.valor("FERIAS"))
 
         val doRecibo = estimarRecibo(
-            contextoDoSubsidioDeFerias(jaPagoMil = direitoFeriasAteAgosto, feriasMil = 320_000L)
+            contextoDoSubsidioDeFerias(jaPagoMil = direitoFeriasDoAno, feriasMil = 320_000L)
         )
         assertEquals(320_000L, doRecibo.valor("FERIAS"))
     }
 
     /**
      * T57: a fronteira dos 50 %, ao cêntimo. Um cêntimo abaixo de metade do subsídio anual ainda é
-     * uma prestação a meio e mostra o remanescente (757,61 − 568,98 = 188,63 €); em metade exata o
+     * uma prestação a meio e mostra o remanescente (1 137,98 − 568,98 = 569,00 €); em metade exata o
      * subsídio fecha (T56). É o caso muito hipotético de quem recebeu menos de metade — a norma é
      * metade-metade.
      */
     @Test
     fun `T57 - um centimo abaixo de metade ainda mostra o remanescente`() {
         val abaixo = estimarRecibo(contextoDoSubsidioDeFerias(jaPagoMil = 5_689_800L))
-        assertEquals(1_886_341L, abaixo.valor("FERIAS"))
+        assertEquals(5_690_000L, abaixo.valor("FERIAS"))
     }
 
     /**
      * T58: o caso do Hugo. O Natal de 2026 foi pago **todo** em novembro (758,65 €, a antecipação do
-     * Despacho n.º 12523-A/2026) e o direito do ano são 689,02 €: o pago cobre o direito, o subsídio
-     * está liquidado e dezembro não estima nada. Antes desta regra a app estimava outra vez os
-     * 689,02 € — dinheiro que já tinha entrado.
+     * Despacho n.º 12523-A/2026) e o direito do ano são os mesmos 758,65 € (8 meses com serviço): o
+     * pago cobre o direito, o subsídio está liquidado e dezembro não estima nada. Antes desta regra
+     * a app estimava outra vez o direito em dezembro — dinheiro que já tinha entrado.
      */
     @Test
     fun `T58 - Natal pago em novembro nao volta a ser estimado em dezembro`() {
@@ -644,35 +642,35 @@ class EstimadorReciboTest {
 
         assertEquals(0L, est.valor("NATAL"))
         assertTrue(
-            "758,65 € pagos em novembro cobrem os 689,02 € do direito do ano",
+            "758,65 € pagos em novembro cobrem os 758,65 € do direito do ano",
             subsidioNatalLiquidado(7_586_500L, direitoNatalDoAno)
         )
     }
 
     /**
      * T59: pago só uma parte do direito (uma prestação de 300,00 € em novembro), o que se estima é o
-     * remanescente: 689,02 − 300,00 = 389,02 €.
+     * remanescente: 758,65 − 300,00 = 458,65 €.
      */
     @Test
     fun `T59 - Natal pago em parte estima o que falta receber`() {
         val est = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 3_000_000L))
 
-        assertEquals(3_890_235L, est.valor("NATAL"))   // 689,0235 − 300,00 = 389,0235 €
-        // 389,02 € fica abaixo do 1.º escalão da tabela I (920 €): sem IRS autónomo (como no T43).
+        assertEquals(4_586_500L, est.valor("NATAL"))   // 758,65 − 300,00 = 458,65 €
+        // 458,65 € fica abaixo do 1.º escalão da tabela I (920 €): sem IRS autónomo (como no T43).
         assertEquals(0L, est.detalheIrs!!.irsAutonomoSubsidiosMil)
     }
 
     /**
      * T60: nada pago no ano — o direito do ano inteiro, exatamente como antes desta regra (T42, com a
-     * baixa do T45/T46 no meio). É o controlo do cenário: o 689,02 € que a app mostrava em dezembro.
+     * baixa do T45/T46 no meio). É o controlo do cenário: os 758,65 € que a empresa pagou.
      */
     @Test
     fun `T60 - sem nada pago o Natal continua a ser o direito do ano`() {
         val est = estimarRecibo(contextoDoSubsidioDeNatal(jaPagoMil = 0L))
 
-        // 1 137,98 € × 221 ÷ 365 = 689,0235 € — o ecrã mostra 689,02 €, como antes desta regra.
+        // 1 137,98 € × 8 ÷ 12 = 758,6533 € — 758,65 € ao cêntimo, o valor do recibo real.
         assertEquals(direitoNatalDoAno, est.valor("NATAL"))
-        assertEquals(689.02, est.valor("NATAL") / 10_000.0, 0.005)
+        assertEquals(758.65, est.valor("NATAL") / 10_000.0, 0.005)
     }
 
     /**
@@ -736,7 +734,7 @@ class EstimadorReciboTest {
             contextoDoSubsidioDeFerias(jaPagoMil = 4_000_000L).copy(natalJaPagoMil = 7_586_500L)
         )
 
-        assertEquals(3_576_141L, comNatalPago.valor("FERIAS"))   // 757,61 − 400,00
+        assertEquals(7_379_800L, comNatalPago.valor("FERIAS"))   // 1 137,98 − 400,00
         assertEquals(antes.valor("FERIAS"), comNatalPago.valor("FERIAS"))
         assertEquals(antes.valor("D01"), comNatalPago.valor("D01"))
         assertEquals(antes.valor("D02"), comNatalPago.valor("D02"))
@@ -757,7 +755,7 @@ class EstimadorReciboTest {
 
         // O estorno não liquida o subsídio...
         assertFalse(subsidioNatalLiquidado(-7_586_500L, direitoNatalDoAno))
-        // ...nem o aumenta: 689,02 €, o direito do ano, e não 689,02 + 758,65.
+        // ...nem o aumenta: 758,65 €, o direito do ano, e não 758,65 + 758,65.
         assertEquals(semPago.valor("NATAL"), comEstorno.valor("NATAL"))
         assertEquals(direitoNatalDoAno, comEstorno.valor("NATAL"))
         assertEquals(direitoNatalDoAno, natalEmFalta(direitoNatalDoAno, -7_586_500L))
@@ -1937,19 +1935,18 @@ class EstimadorReciboTest {
     }
 
     /**
-     * T42 a T48: o subsídio de Natal **estimado**. Regra do utilizador (2026-11-21): 1 mês de
-     * vencimento base para quem trabalhou o ano civil inteiro; fora disso, proporcional aos DIAS de
-     * serviço no ano (365 ou 366), com os dias de BAIXA descontados
-     * (`calcularSubsidioProporcional`). Base = vencimento base do CCT, sem diuturnidades,
-     * alimentação nem horas extra.
+     * T42 a T48: o subsídio de Natal **estimado**. Regra do utilizador (2026-12-07): 1 mês de
+     * vencimento base para quem tem os 12 meses com serviço; fora disso, proporcional aos **meses**
+     * do ano civil com serviço — `Natal = base × meses ÷ 12` (`subsidioNatalDoAno`). Só a baixa
+     * longa (mais de 30 dias) tira meses; as curtas não cortam nada. Base = vencimento base do CCT,
+     * sem diuturnidades, alimentação nem horas extra.
      */
     @Test
     fun `T42 - Natal de dezembro de quem trabalhou o ano todo e o vencimento base`() {
         val dezembro = YearMonth.of(2026, 12)
         val est = estimarRecibo(contexto(dezembro, dias(dezembro, 22)))
 
-        // 365 dias de serviço em 365: 1 mês de vencimento base. Sem baixa, o ano inteiro não passa
-        // pela divisão.
+        // 12 meses com serviço em 12: 1 mês de vencimento base (a divisão é exata).
         assertEquals(11_379_800L, est.valor("NATAL"))
         // Paga SS no mês em que é pago: 11 % de (1 137,98 + 52,09 + 1 137,98).
         assertEquals(2_560_855L, est.valor("D01"))
@@ -1961,33 +1958,33 @@ class EstimadorReciboTest {
     }
 
     @Test
-    fun `T43 - admitido a 1 de julho recebe cerca de metade do Natal em dezembro`() {
+    fun `T43 - admitido a 1 de julho recebe metade do Natal em dezembro`() {
         val dezembro = YearMonth.of(2026, 12)
         val est = estimarRecibo(
             contexto(dezembro, dias(dezembro, 22), dataAdmissao = LocalDate.of(2026, 7, 1))
         )
 
-        // 1 de julho a 31 de dezembro são 184 dias dos 365 do ano: 1 137,98 × 184 ÷ 365 = 573,6666
-        // EUR — um pouco acima da metade, que seriam 182,5 dias.
-        assertEquals(5_736_666L, est.valor("NATAL"))
-        assertEquals(1_940_110L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 573,67)
-        // 573,67 EUR fica abaixo do 1.º escalão da tabela I (920 EUR): sem retenção no subsídio.
+        // Julho a dezembro são 6 dos 12 meses do ano: 1 137,98 × 6 ÷ 12 = 568,99 EUR — metade.
+        assertEquals(5_689_900L, est.valor("NATAL"))
+        assertEquals(1_934_966L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 568,99)
+        // 568,99 EUR fica abaixo do 1.º escalão da tabela I (920 EUR): sem retenção no subsídio.
         assertEquals(512_548L, est.valor("D02"))
         assertEquals(113_798L, est.valor("D04"))
-        // 1 137,98 + 172,70 + 52,09 + 573,67.
-        assertEquals(19_364_366L, est.totalAbonos)
+        // 1 137,98 + 172,70 + 52,09 + 568,99.
+        assertEquals(19_317_600L, est.totalAbonos)
     }
 
     @Test
-    fun `T44 - admissao a meio de julho conta os dias a partir da admissao`() {
+    fun `T44 - admissao a meio de julho conta o mes inteiro`() {
         val dezembro = YearMonth.of(2026, 12)
         val est = estimarRecibo(
             contexto(dezembro, dias(dezembro, 22), dataAdmissao = LocalDate.of(2026, 7, 15))
         )
 
-        // De 15 de julho a 31 de dezembro são 170 dias: 1 137,98 × 170 ÷ 365 = 530,0181 EUR.
-        assertEquals(5_300_181L, est.valor("NATAL"))
-        assertEquals(1_892_097L, est.valor("D01"))
+        // O mês da admissão conta se tiver um dia de serviço: 15 de julho já conta, e julho a
+        // dezembro são 6 meses — o mesmo valor de quem entrou a 1 de julho.
+        assertEquals(5_689_900L, est.valor("NATAL"))
+        assertEquals(1_934_966L, est.valor("D01"))
         // Sem data de admissão não se inventa um subsídio (o mesmo mês, contexto sem data).
         val semData = estimarRecibo(
             contexto(dezembro, dias(dezembro, 22)).copy(dataAdmissao = null)
@@ -1997,11 +1994,11 @@ class EstimadorReciboTest {
     }
 
     /**
-     * O caso que motivou a regra: cinco meses de baixa cortam quase metade do Natal. De 1 de
-     * janeiro a 31 de maio são 151 dias de calendário; sobram 214 dos 365 do ano.
+     * O caso que motivou a regra: sete meses de baixa longa cortam o Natal em 7/12. De 1 de janeiro
+     * a 31 de maio são 151 dias — bem acima dos 30 — e junho a dezembro ficam com serviço.
      */
     @Test
-    fun `T45 - baixa de janeiro a maio deixa o Natal em cerca de sete doze avos`() {
+    fun `T45 - baixa de janeiro a maio deixa o Natal em sete doze avos`() {
         val dezembro = YearMonth.of(2026, 12)
         val baixa = Ausencia(
             id = 45,
@@ -2014,21 +2011,22 @@ class EstimadorReciboTest {
                 .copy(tiposTurno = listOf(tipoTrabalho, tipoBaixa))
         )
 
-        // 214 ÷ 365 = 58,63 % de 1 137,98 € = 667,1992 € (os 7/12 seriam 663,82 €: a contagem por
-        // dias é a que a empresa usa).
-        assertEquals(6_671_992L, est.valor("NATAL"))
-        assertEquals(2_042_996L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 667,20)
-        // 667,20 EUR abaixo do 1.º escalão: o D02 é só o do mês.
+        // 7 meses × 1 137,98 ÷ 12 = 663,8216 € → 663,82 € ao cêntimo.
+        assertEquals(6_638_200L, est.valor("NATAL"))
+        assertEquals(2_039_279L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 663,82)
+        // 663,82 EUR abaixo do 1.º escalão: o D02 é só o do mês.
         assertEquals(512_548L, est.valor("D02"))
-        assertEquals(20_299_692L, est.totalAbonos)
+        assertEquals(20_265_900L, est.totalAbonos)
     }
 
     /**
-     * O caso real do utilizador: baixa de 18/07/2025 a 19/05/2026. Em 2026 a baixa cobre 1 de
-     * janeiro a 19 de maio (139 dias) e sobram 226 dos 365 — o resto do ano é serviço normal.
+     * O caso real do utilizador: baixa de 18/07/2025 a 19/05/2026. O período atravessa dois anos e
+     * conta inteiro (>30 dias), mas o que tira são os meses de 2026 que ficam sem serviço: janeiro
+     * a abril inteiros e maio quase todo. Maio conta porque a baixa acaba a 19 — sobram maio a
+     * dezembro, os 8 meses do recibo de novembro (758,65 €).
      */
     @Test
-    fun `T46 - baixa a cavalo de dois anos so pesa no ano a que pertence`() {
+    fun `T46 - baixa a cavalo de dois anos deixa os oito meses do recibo`() {
         val dezembro = YearMonth.of(2026, 12)
         val baixa = Ausencia(
             id = 46,
@@ -2041,15 +2039,16 @@ class EstimadorReciboTest {
                 .copy(tiposTurno = listOf(tipoTrabalho, tipoBaixa))
         )
 
-        // 226 ÷ 365 = 61,92 % de 1 137,98 € = 704,6123 € — e não os 1 137,98 € do ano inteiro.
-        assertEquals(7_046_123L, est.valor("NATAL"))
-        assertEquals(2_084_151L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 704,61)
+        // 8 meses × 1 137,98 ÷ 12 = 758,6533 € → 758,65 €, o valor que a empresa pagou em novembro.
+        assertEquals(7_586_500L, est.valor("NATAL"))
+        assertEquals(2_143_592L, est.valor("D01"))   // 11 % de (1 137,98 + 52,09 + 758,65)
         assertEquals(512_548L, est.valor("D02"))
     }
 
     /**
      * As férias do ano contam como serviço — é assim que o VENC as trata e é o que a lei manda —,
-     * por isso não cortam o subsídio. E duas baixas sobrepostas contam os dias uma vez só.
+     * por isso não cortam o subsídio. E duas baixas sobrepostas contam como um só período, o do T45
+     * (151 dias), que é longo: 7 meses.
      */
     @Test
     fun `T47 - ferias nao cortam o subsidio e baixas sobrepostas contam uma vez`() {
@@ -2084,40 +2083,44 @@ class EstimadorReciboTest {
             contexto(dezembro, dias(dezembro, 22), ausencias = listOf(primeira, segunda))
                 .copy(tiposTurno = listOf(tipoTrabalho, tipoBaixa))
         )
-        assertEquals(6_671_992L, comBaixas.valor("NATAL"))
+        assertEquals(6_638_200L, comBaixas.valor("NATAL"))
     }
 
     /**
-     * Ano bissexto: o divisor é 366. Sem baixa continua a ser o vencimento base; com os mesmos
-     * cinco meses de baixa sobram 214 dias, mas em 2028 a baixa cobre 152 (fevereiro tem 29) e
-     * 214/366 dá menos do que 214/365.
+     * A fronteira da baixa longa: 30 dias não contam, 31 contam. Uma baixa de 1 a 30 de junho é
+     * curta — é paga pela empresa e o Natal fica nos 12 meses. De 1 a 31 de julho já é longa: julho
+     * fica sem serviço e sobram 11 meses.
      */
     @Test
-    fun `T48 - ano bissexto divide por 366 dias`() {
+    fun `T48 - a baixa longa comeca nos 31 dias e uma de 30 nao corta nada`() {
         val admissao = LocalDate.of(2020, 1, 1)
-        val baixa = Ausencia(
+        val catalog = listOf(tipoBaixa)
+        val trintaDias = Ausencia(
             id = 50,
             tipoTurnoId = TIPO_BAIXA,
-            dataInicio = LocalDate.of(2028, 1, 1).toEpochDay(),
-            dataFim = LocalDate.of(2028, 5, 31).toEpochDay()
+            dataInicio = LocalDate.of(2026, 6, 1).toEpochDay(),
+            dataFim = LocalDate.of(2026, 6, 30).toEpochDay()
         )
-
-        // 1 137,98 × 214 ÷ 366 = 665,3763 EUR (o mesmo caso do T45 daria 667,20 EUR em 2026).
-        assertEquals(
-            6_653_763L,
-            calcularSubsidioProporcional(
-                baseMil = 11_379_800L,
-                dataAdmissao = admissao,
-                ano = 2028,
-                mesPagamento = 12,
-                ausencias = listOf(baixa),
-                tiposTurno = listOf(tipoBaixa)
-            )
-        )
-        // Sem baixa e com o ano inteiro continua a ser o vencimento base, mesmo em ano bissexto.
         assertEquals(
             11_379_800L,
-            calcularSubsidioProporcional(11_379_800L, admissao, 2028, 12)
+            subsidioNatalDoAno(11_379_800L, admissao, 2026, listOf(trintaDias), catalog)
+        )
+
+        val trintaEUmDias = Ausencia(
+            id = 51,
+            tipoTurnoId = TIPO_BAIXA,
+            dataInicio = LocalDate.of(2026, 7, 1).toEpochDay(),
+            dataFim = LocalDate.of(2026, 7, 31).toEpochDay()
+        )
+        // 11 meses × 1 137,98 ÷ 12 = 1 043,1483 € → 1 043,15 € ao cêntimo.
+        assertEquals(
+            10_431_500L,
+            subsidioNatalDoAno(11_379_800L, admissao, 2026, listOf(trintaEUmDias), catalog)
+        )
+        // As férias com 11 meses já bateram no teto dos 22 dias: continuam a base inteira.
+        assertEquals(
+            11_379_800L,
+            subsidioFeriasDoAno(11_379_800L, admissao, 2026, listOf(trintaEUmDias), catalog)
         )
     }
 

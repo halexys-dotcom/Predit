@@ -5,7 +5,6 @@ import pt.haconnect.predit.domain.model.CategoriaTurno
 import pt.haconnect.predit.domain.model.TipoTurno
 import pt.haconnect.predit.domain.model.dividirArredondando
 import java.time.LocalDate
-import java.time.temporal.ChronoUnit
 
 /**
  * Motor de cálculo do CCT. Funções puras — sem Android, sem Room.
@@ -77,63 +76,119 @@ fun valorHoraTipo(ctx: ContextoCalculo, tipo: TipoHora): Int {
     return dividirArredondando(numerador, tipo.multiplicadorDenominador.toLong()).toInt()
 }
 
-/** Meses de um ano civil — serve para normalizar o mês do pagamento. */
+/** Meses de um ano civil. */
 private const val MESES_DO_ANO = 12
 
+/** Uma baixa só tira meses ao subsídio quando passa disto: mais de 30 dias (regra 2026-12-07). */
+private const val DIAS_BAIXA_LONGA = 30
+
+/** Base do subsídio de férias: 22 dias, o mesmo teto do subsídio de função (13a). */
+private const val DIAS_BASE_FERIAS = 22
+
+/** Cada mês de serviço vale 2 dias de férias, até aos 22 do teto. */
+private const val DIAS_FERIAS_POR_MES = 2
+
 /**
- * Subsídio de Natal ou de férias, em unidades de 1/10000 €.
+ * Meses do ano civil (janeiro a dezembro) em que houve **serviço** — a base dos dois subsídios.
  *
- * Regra do utilizador (2026-11-21): o subsídio vale 1 mês de **vencimento base** para quem
- * trabalhou o ano civil inteiro e é proporcional aos **dias de serviço** em todos os outros casos:
+ * Regra do utilizador (2026-12-07), e o porquê: os recibos reais da ICTS não contam dias. Em 2024,
+ * com duas baixas curtas (18/04–30/04 e 31/07–07/08), o subsídio de férias pago em abril e o de
+ * Natal pago em novembro vieram pela **base inteira** — as baixas curtas são pagas pela empresa e
+ * não cortam nada. Em 2026, com a baixa longa de 18/07/2025 a 19/05/2026, o Natal veio por 8/12 e
+ * as férias por 16/22 (= 2 dias × 8 meses): só os meses com serviço contam.
  *
- *     subsídio = base × dias de serviço ÷ dias do ano          (365, ou 366 em ano bissexto)
+ * Um mês conta quando tem **pelo menos um dia depois da admissão fora de uma baixa longa**. O mês
+ * da admissão, o do início e o do fim da baixa contam se tiverem esse dia — maio de 2026 conta
+ * porque a baixa acabou a 19.
  *
- * Os dias de serviço vão do primeiro dia de serviço no ano — 1 de janeiro para quem já trabalhava
- * no ano anterior, a [dataAdmissao] para quem entrou a meio — até ao fim do mês do pagamento, e
- * descontam os dias cobertos por ausências que **não** contam como serviço prestado. Dessas, só a
- * BAIXA ([CategoriaTurno.BAIXA]) desconta — é o que a empresa faz no caso real do utilizador
- * (baixa de 18/07/2025 a 19/05/2026). As férias contam como serviço, como já contam no VENC, e as
- * folgas não são ausências registadas. Diuturnidades, subsídio de alimentação e horas extra não
- * entram na base: a base é o vencimento base do CCT, mais nada.
+ * Baixa longa ([baixasLongas]) é um período contínuo de dias de BAIXA com **mais de 30 dias**:
+ * ausências seguidas ou sobrepostas juntam-se num só período (fim + 1 = início do seguinte conta
+ * como seguido), e o comprimento conta-se inteiro, mesmo a cavalo de dois anos. Baixas de 30 dias
+ * ou menos nunca contam — e sem catálogo de tipos ([tiposTurno]) também não, porque é o catálogo
+ * que diz que uma ausência é baixa (mesma regra de [temFeriasNoMesOuSeguinte]).
  *
- * Exemplos com 1 137,98 € de base, Natal pago em dezembro de 2026 (365 dias):
- *  - ano inteiro, sem baixa: 11 379 800 (o próprio vencimento base, sem divisão);
- *  - baixa de 1 de janeiro a 31 de maio (151 dias): 214 ÷ 365 → 667,20 € (≈ 7/12);
- *  - admitido a 1 de julho (184 dias de serviço): 184 ÷ 365 → 573,67 € (≈ metade).
- *
- * A admissão posterior ao mês do pagamento devolve 0. O mês do pagamento conta até ao fim — é o
- * que faz dezembro fechar exatamente o ano.
+ * O ano é sempre o civil inteiro, de janeiro a dezembro: o mês do pagamento não muda o valor.
  */
-fun calcularSubsidioProporcional(
-    baseMil: Long,
+internal fun mesesComServicoNoAno(
     dataAdmissao: LocalDate,
     ano: Int,
-    mesPagamento: Int,
     ausencias: List<Ausencia> = emptyList(),
     tiposTurno: List<TipoTurno> = emptyList()
-): Long {
-    val mes = mesPagamento.coerceIn(1, MESES_DO_ANO)
-    val ultimoDiaDoAno = LocalDate.of(ano, 12, 31)
-    val ultimoDiaDoPeriodo = minOf(
-        LocalDate.of(ano, mes, 1).plusMonths(1).minusDays(1),
-        ultimoDiaDoAno
-    )
-    // Admissão depois do período a que o subsídio diz respeito: ainda não há serviço nenhum.
-    if (dataAdmissao > ultimoDiaDoPeriodo) return 0L
-
-    val inicio = maxOf(dataAdmissao, LocalDate.of(ano, 1, 1))
-    val diasDoAno = ultimoDiaDoAno.dayOfYear
-    val diasDeServico = ChronoUnit.DAYS.between(inicio, ultimoDiaDoPeriodo).toInt() + 1
-    val diasDeBaixa = diasDeAusenciaQueNaoContam(ausencias, tiposTurno, inicio, ultimoDiaDoPeriodo)
-    val diasEfetivos = (diasDeServico - diasDeBaixa).coerceIn(0, diasDoAno)
-    // Ano inteiro sem baixa: o subsídio é o próprio vencimento base, sem passar pela divisão.
-    if (diasEfetivos >= diasDoAno) return baseMil
-    return dividirArredondando(baseMil * diasEfetivos, diasDoAno.toLong())
+): Int {
+    val baixas = baixasLongas(ausencias, tiposTurno)
+    val admissao = dataAdmissao.toEpochDay()
+    var meses = 0
+    for (mes in 1..MESES_DO_ANO) {
+        val primeiroDoMes = LocalDate.of(ano, mes, 1)
+        val inicio = maxOf(primeiroDoMes.toEpochDay(), admissao)
+        val fim = primeiroDoMes.plusMonths(1).minusDays(1).toEpochDay()
+        // Admissão depois do mês (ou no dia seguinte ao último): ainda não há serviço nenhum.
+        if (inicio > fim) continue
+        if (temDiaForaDeBaixas(inicio, fim, baixas)) meses++
+    }
+    return meses
 }
 
 /**
+ * Subsídio de Natal do ano civil, em unidades de 1/10000 € — **um mês de vencimento base** para
+ * quem tem os 12 meses, proporcional aos meses com serviço em todos os outros casos:
+ *
+ *     Natal = base × meses ÷ 12
+ *
+ * Exemplos com 1 137,98 € de base: ano inteiro sem baixa, 11 379 800 (a base exata, a divisão é
+ * exata); a baixa longa de 2026 (janeiro a 19 de maio) deixa 8 meses — maio a dezembro — e dá
+ * 758,65 € (11 379 800 × 8 ÷ 12 = 758,6533), o valor do recibo de novembro de 2026.
+ *
+ * A base é o vencimento base do CCT, mais nada: diuturnidades, subsídio de alimentação e horas
+ * extra não entram.
+ */
+fun subsidioNatalDoAno(
+    baseMil: Long,
+    dataAdmissao: LocalDate,
+    ano: Int,
+    ausencias: List<Ausencia> = emptyList(),
+    tiposTurno: List<TipoTurno> = emptyList()
+): Long = aoCentimo(
+    dividirArredondando(
+        baseMil * mesesComServicoNoAno(dataAdmissao, ano, ausencias, tiposTurno),
+        MESES_DO_ANO.toLong()
+    )
+)
+
+/**
+ * Subsídio de férias do ano civil, em unidades de 1/10000 € — 2 dias por mês com serviço, até ao
+ * teto de 22 dias:
+ *
+ *     férias = base × min(22, 2 × meses) ÷ 22
+ *
+ * Com os 12 meses o teto de 22 dias é atingido e o subsídio é a base exata (11 379 800 com
+ * 1 137,98 €). Com os 8 meses da baixa longa de 2026 são 16 dias: 11 379 800 × 16 ÷ 22 = 827,6218,
+ * os 827,62 € do recibo real de outubro de 2026.
+ */
+fun subsidioFeriasDoAno(
+    baseMil: Long,
+    dataAdmissao: LocalDate,
+    ano: Int,
+    ausencias: List<Ausencia> = emptyList(),
+    tiposTurno: List<TipoTurno> = emptyList()
+): Long {
+    val meses = mesesComServicoNoAno(dataAdmissao, ano, ausencias, tiposTurno)
+    val dias = minOf(DIAS_BASE_FERIAS.toLong(), DIAS_FERIAS_POR_MES.toLong() * meses)
+    return aoCentimo(dividirArredondando(baseMil * dias, DIAS_BASE_FERIAS.toLong()))
+}
+
+/**
+ * O subsídio é dinheiro que se paga **ao cêntimo** — 758,65 € e não 758,6533 € —, por isso o
+ * direito também fecha ao cêntimo: é com esse valor que a estimativa se compara com o que a
+ * empresa pagou ([subsidioNatalLiquidado], [subsidioFeriasLiquidado]). Sem isto, os 758,65 € do
+ * recibo de novembro de 2026 ficavam 0,0033 € abaixo dos 758,6533 € calculados e dezembro voltava
+ * a estimar um resto que ninguém recebe.
+ */
+private fun aoCentimo(valorMil: Long): Long = dividirArredondando(valorMil, 100L) * 100L
+
+/**
  * O subsídio de férias do ano considera-se **liquidado** quando já foi pago pelo menos metade do
- * direito do ano civil ([calcularSubsidioProporcional] com o mês de dezembro).
+ * direito do ano civil ([subsidioFeriasDoAno]).
  *
  * Regra do utilizador (2026-11-21), e o porquê: o subsídio de férias é um valor **fixo anual**.
  * Quando a empresa o paga (de uma vez, em duas prestações ou em duodécimos) não anda depois a
@@ -152,7 +207,7 @@ fun subsidioFeriasLiquidado(pagoNoAnoMil: Long, direitoAnoMil: Long): Boolean =
 
 /**
  * O subsídio de Natal do ano considera-se **liquidado** quando já foi pago e cobre o direito do
- * ano civil ([calcularSubsidioProporcional] com o mês de dezembro).
+ * ano civil ([subsidioNatalDoAno]).
  *
  * Regra do utilizador (2026-12-05), e o porquê: em 2026 o Natal foi pago em **novembro** — a
  * antecipação do Despacho n.º 12523-A/2026, 758,65 € no recibo de novembro — e em dezembro a app
@@ -190,35 +245,64 @@ fun natalEmFalta(direitoMil: Long, pagoMil: Long): Long {
 }
 
 /**
- * Dias de calendário, entre [inicio] e [fim] (inclusive), cobertos por ausências que **não** contam
- * como tempo de serviço para o subsídio. Só a BAIXA ([CategoriaTurno.BAIXA]) desconta: as férias
- * são tempo de serviço pago — é assim que o VENC as trata — e as folgas não são ausências
- * registadas. A união dos dias garante que baixas sobrepostas contam uma vez só, e o recorte ao
- * período garante que uma baixa a cavalo de dois anos só pesa no ano que lhe pertence.
+ * Os períodos contínuos de baixa que contam como **baixa longa** — os únicos que tiram meses ao
+ * subsídio (regra 2026-12-07). Só a BAIXA ([CategoriaTurno.BAIXA]) entra: as férias são tempo de
+ * serviço pago — é assim que o VENC as trata — e as folgas não são ausências registadas.
  *
- * Sem catálogo de tipos não se desconta nada — melhor manter o subsídio do que cortá-lo por um id
+ * As ausências juntam-se num só período quando se tocam ou se sobrepõem: `fim + 1` = início da
+ * seguinte conta como seguido, e uma baixa que atravessa a mudança de ano é medida inteira (é o
+ * comprimento do período que decide, não os dias de cada ano). Só ficam os períodos com **mais de
+ * 30 dias** — as baixas curtas são pagas pela empresa e não cortam o subsídio.
+ *
+ * Sem catálogo de tipos não há baixa nenhuma — melhor manter o subsídio do que cortá-lo por um id
  * que não se sabe o que é (mesma regra de [temFeriasNoMesOuSeguinte]).
  */
-private fun diasDeAusenciaQueNaoContam(
+private fun baixasLongas(
     ausencias: List<Ausencia>,
-    tiposTurno: List<TipoTurno>,
-    inicio: LocalDate,
-    fim: LocalDate
-): Int {
-    if (ausencias.isEmpty() || tiposTurno.isEmpty()) return 0
+    tiposTurno: List<TipoTurno>
+): List<LongRange> {
+    if (ausencias.isEmpty() || tiposTurno.isEmpty()) return emptyList()
     val categoriasPorTipo = tiposTurno.associate { it.id to it.categoria }
-    val primeiro = inicio.toEpochDay()
-    val ultimo = fim.toEpochDay()
-    val dias = mutableSetOf<Long>()
-    for (ausencia in ausencias) {
-        if (categoriasPorTipo[ausencia.tipoTurnoId] != CategoriaTurno.BAIXA) continue
-        var dia = maxOf(ausencia.dataInicio, primeiro)
-        val ate = minOf(ausencia.dataFim, ultimo)
-        while (dia <= ate) {
-            dias.add(dia)
-            dia++
+    val periodos = ausencias
+        .filter { categoriasPorTipo[it.tipoTurnoId] == CategoriaTurno.BAIXA }
+        .filter { it.dataFim >= it.dataInicio }
+        .sortedBy { it.dataInicio }
+    val longas = mutableListOf<LongRange>()
+    var inicio = 0L
+    var fim = 0L
+    var aberta = false
+    for (periodo in periodos) {
+        if (!aberta) {
+            inicio = periodo.dataInicio
+            fim = periodo.dataFim
+            aberta = true
+            continue
+        }
+        if (periodo.dataInicio <= fim + 1) {
+            // Seguida (fim + 1 = início) ou sobreposta: é o mesmo período, e conta inteiro.
+            fim = maxOf(fim, periodo.dataFim)
+        } else {
+            if (fim - inicio >= DIAS_BAIXA_LONGA) longas.add(inicio..fim)
+            inicio = periodo.dataInicio
+            fim = periodo.dataFim
         }
     }
-    return dias.size
+    if (aberta && fim - inicio >= DIAS_BAIXA_LONGA) longas.add(inicio..fim)
+    return longas
+}
+
+/**
+ * Se o intervalo [inicio]–[fim] (epochDay, inclusive) tem pelo menos um dia **fora** das baixas
+ * longas — o dia de serviço que faz o mês contar para o subsídio. As baixas têm de vir ordenadas.
+ */
+private fun temDiaForaDeBaixas(inicio: Long, fim: Long, baixas: List<LongRange>): Boolean {
+    var dia = inicio
+    for (baixa in baixas) {
+        if (baixa.last < dia) continue
+        if (baixa.first > dia) return true
+        dia = baixa.last + 1
+        if (dia > fim) return false
+    }
+    return dia <= fim
 }
 

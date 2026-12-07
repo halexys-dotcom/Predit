@@ -97,9 +97,9 @@ data class ContextoEstimativa(
     /**
      * Subsídio de Natal pago no mês, em 1/10000 €. **O valor do recibo prevalece**: quando vem
      * preenchido (importado do PDF ou editado) é esse que é tributado e comparado. Sem valor — 0,
-     * o omisso — o motor estima-o em dezembro pelo tempo de serviço do ano: vencimento base, data
-     * de admissão e dias de baixa (ver [calcularSubsidioProporcional]), descontando o que já foi
-     * pago no ano ([natalJaPagoMil], 2026-12-05). A partir do Despacho
+     * o omisso — o motor estima-o em dezembro pelo **ano civil**: vencimento base, data de
+     * admissão e meses com serviço (ver [subsidioNatalDoAno], regra 2026-12-07), descontando o que
+     * já foi pago no ano ([natalJaPagoMil], 2026-12-05). A partir do Despacho
      * n.º 12523-A/2026 tem retenção autónoma — ver [estimarRecibo]: o IRS é calculado sobre este
      * valor (e não sobre a base mensal), somado ao D02 e reduzido a 50 % quando o pagamento cai em
      * novembro de 2026 no Continente. Entra na base de SS segundo o catálogo.
@@ -119,8 +119,8 @@ data class ContextoEstimativa(
      *
      * O subsídio é um valor fixo anual: paga-se todo de uma vez ou em duas metades (50 % + 50 %), e
      * há empresas que o liquidam em duodécimos. Abaixo de **metade do direito do ano** o que se
-     * estima é o que **falta receber** (`direito até ao fim do mês − feriasJaPagoMil`, nunca abaixo
-     * de zero) — são as prestações e os duodécimos. A partir de metade o subsídio considera-se
+     * estima é o que **falta receber** (`direito do ano − feriasJaPagoMil`, nunca abaixo de
+     * zero) — são as prestações e os duodécimos. A partir de metade o subsídio considera-se
      * liquidado ([subsidioFeriasLiquidado]) e o estimado fica a 0,00: a empresa não anda a acumular
      * um "direito" que cresce com os meses para pagar um remanescente em outubro. O valor do recibo
      * deste mês prevalece sempre e não é tocado por esta conta ([feriasMil]).
@@ -147,10 +147,12 @@ data class ContextoEstimativa(
      */
     val natalJaPagoMil: Long = 0L,
     /**
-     * Data de admissão, para o proporcional dos subsídios (ver [calcularSubsidioProporcional]).
+     * Data de admissão, para o proporcional dos subsídios (ver [subsidioNatalDoAno] e
+     * [subsidioFeriasDoAno]).
      * `null` quando não se conhece: nesse caso não se estima subsídio nenhum (ficam a 0) — melhor
      * não inventar do que assumir um ano inteiro de serviço. As ausências do ano entram por
-     * [ausencias] e pelo catálogo de [tiposTurno]: é a baixa que corta a proporção.
+     * [ausencias] e pelo catálogo de [tiposTurno]: é a baixa **longa** (mais de 30 dias) que tira
+     * meses ao subsídio; as curtas não cortam nada (regra 2026-12-07).
      */
     val dataAdmissao: LocalDate? = null
 )
@@ -191,7 +193,7 @@ private const val CODIGO_COMPLEMENTO_BAIXA = "COMP_BAIXA"
 /**
  * Subsídio de Natal. Estimado em dezembro (ou espelhado do recibo, que prevalece), com retenção
  * própria desde o Despacho n.º 12523-A/2026. O valor de [ContextoEstimativa.natalMil] — ou, sem
- * ele, o que falta do proporcional calculado por `calcularSubsidioProporcional` depois de descontar
+ * ele, o que falta do proporcional calculado por `subsidioNatalDoAno` depois de descontar
  * o já pago no ano ([ContextoEstimativa.natalJaPagoMil], 2026-12-05) — é tributado de forma
  * AUTÓNOMA (ver [estimarRecibo]): entra na base de SS como os outros abonos, mas não na base de
  * IRS mensal — o IRS do Natal é calculado à parte, sobre o próprio subsídio, e somado ao D02.
@@ -214,13 +216,6 @@ private const val CODIGO_SUBSIDIO_FERIAS = "FERIAS"
  * ([subsidioNatalLiquidado], 2026-12-05).
  */
 private const val MES_PAGAMENTO_NATAL = 12
-
-/**
- * O fim do ano civil. Passado como mês de pagamento a [calcularSubsidioProporcional] dá o direito
- * ao subsídio do **ano inteiro** — o valor fixo anual que decide se as férias já estão liquidadas
- * ([subsidioFeriasLiquidado]).
- */
-private const val MES_FECHO_DO_ANO = 12
 
 /**
  * Subsídios anuais. Têm retenção de IRS autónoma, por isso ficam FORA da base mensal (somá-los lá
@@ -482,35 +477,40 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
     // entrar nos descontos, o mesmo valor saía duas vezes do líquido.
     val vencFinal = (vencProporcional - atrasoMil).coerceAtLeast(0L)
 
-    // Subsídios de Natal e de férias: proporcionais aos DIAS de serviço no ano civil, com os dias
-    // de baixa descontados (ver `calcularSubsidioProporcional`) — um ano inteiro sem baixa vale o
-    // vencimento base, e cinco meses de baixa cortam quase metade. Estimam-se no mês em que são
-    // pagos: o Natal em dezembro, as férias quando a regra de visibilidade as mostra (o próprio mês
-    // das férias ou o anterior). O valor do recibo prevalece: quem já importou o recibo sabe quanto
-    // foi pago, e é esse valor que tem de ser tributado e comparado com o estimado. Sem data de
-    // admissão não se estima — e sem catálogo de tipos também não se desconta baixa nenhuma
-    // (`diasDeAusenciaQueNaoContam`): o catálogo é que diz que uma ausência é baixa.
+    // Subsídios de Natal e de férias: contam os **meses com serviço** do ano civil, e não os dias
+    // (regra do utilizador, 2026-12-07, ver `subsidioNatalDoAno` e `subsidioFeriasDoAno`) — um ano
+    // inteiro sem baixa longa vale o vencimento base nos dois, e a baixa longa de 2026 (janeiro a
+    // 19 de maio) deixa 8 meses: 758,65 € de Natal e 827,62 € de férias. As baixas curtas não
+    // cortam nada. O ano é sempre o civil inteiro, de janeiro a dezembro: o mês do pagamento — o
+    // Natal em dezembro, as férias quando a regra de visibilidade as mostra — já não muda o valor.
+    // O valor do recibo prevalece: quem já importou o recibo sabe quanto foi pago, e é esse valor
+    // que tem de ser tributado e comparado com o estimado. Sem data de admissão não se estima —
+    // e sem catálogo de tipos também não há baixa longa nenhuma (`baixasLongas`): o catálogo é
+    // que diz que uma ausência é baixa.
     val categoriasPorTipo = ctx.tiposTurno.associate { it.id to it.categoria }
     val baseSubsidiosMil = ctx.parametrosCCT.vencimentoBaseMil.toLong()
 
-    /**
-     * O **direito** ao subsídio até ao fim do mês indicado (por omissão, o mês visível), sem olhar
-     * a pagamentos nem à visibilidade: é o valor que o subsídio teria se fosse liquidado nesse mês.
-     * Serve os dois subsídios (Natal e férias). Com [mesPagamento] = dezembro dá o direito do ano
-     * inteiro — o "valor fixo anual" do subsídio, que decide se as férias já estão liquidadas
-     * ([subsidioFeriasLiquidado]) e se o Natal já foi pago no ano ([subsidioNatalLiquidado]).
-     */
-    fun direitoDoSubsidio(mesPagamento: Int = ctx.anoMes.monthValue): Long {
-        val admissao = ctx.dataAdmissao ?: return 0L
-        return calcularSubsidioProporcional(
+    /** O direito ao subsídio de **Natal** do ano civil ([subsidioNatalDoAno]). */
+    fun direitoNatal(): Long = ctx.dataAdmissao?.let { admissao ->
+        subsidioNatalDoAno(
             baseMil = baseSubsidiosMil,
             dataAdmissao = admissao,
             ano = ctx.anoMes.year,
-            mesPagamento = mesPagamento,
             ausencias = ctx.ausencias,
             tiposTurno = ctx.tiposTurno
         )
-    }
+    } ?: 0L
+
+    /** O direito ao subsídio de **férias** do ano civil ([subsidioFeriasDoAno]). */
+    fun direitoFerias(): Long = ctx.dataAdmissao?.let { admissao ->
+        subsidioFeriasDoAno(
+            baseMil = baseSubsidiosMil,
+            dataAdmissao = admissao,
+            ano = ctx.anoMes.year,
+            ausencias = ctx.ausencias,
+            tiposTurno = ctx.tiposTurno
+        )
+    } ?: 0L
     // Natal: o valor do recibo prevalece. Sem ele, em dezembro estima-se o que **falta receber**
     // (2026-12-05): direito do ano − já pago nos meses anteriores, nunca abaixo de zero. Com o
     // subsídio já liquidado — o Natal de 2026 veio em novembro —, o estimado é 0,00; um Natal a
@@ -523,7 +523,7 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
     // (2026-12-05, o caso do já pago negativo).
     val valorNatal = ctx.natalMil.takeIf { it > 0L }
         ?: if (ctx.anoMes.monthValue == MES_PAGAMENTO_NATAL) {
-            val direitoDoAno = direitoDoSubsidio(mesPagamento = MES_FECHO_DO_ANO)
+            val direitoDoAno = direitoNatal()
             val pagoNoAnoMil = ctx.natalJaPagoMil.coerceAtLeast(0L)
             if (subsidioNatalLiquidado(pagoNoAnoMil, direitoDoAno)) {
                 0L
@@ -545,7 +545,7 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
         ?: run {
             val feriasLiquidadas = subsidioFeriasLiquidado(
                 pagoNoAnoMil = ctx.feriasJaPagoMil,
-                direitoAnoMil = direitoDoSubsidio(mesPagamento = MES_FECHO_DO_ANO)
+                direitoAnoMil = direitoFerias()
             )
             val temFeriasNoMes = temFeriasNoMesOuSeguinte(
                 ctx.ausencias,
@@ -553,7 +553,7 @@ fun estimarRecibo(ctx: ContextoEstimativa): EstimativaRecibo {
                 ctx.anoMes
             )
             if (temFeriasNoMes && !feriasLiquidadas) {
-                (direitoDoSubsidio() - ctx.feriasJaPagoMil).coerceAtLeast(0L)
+                (direitoFerias() - ctx.feriasJaPagoMil).coerceAtLeast(0L)
             } else {
                 0L
             }
