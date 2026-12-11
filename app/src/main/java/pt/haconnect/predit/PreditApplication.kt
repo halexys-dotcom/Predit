@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pt.haconnect.predit.data.backup.BackupManager
+import pt.haconnect.predit.data.local.ABREVIATURAS_A_CORRIGIR
 import pt.haconnect.predit.data.local.CATEGORIAS_CCT
 import pt.haconnect.predit.data.local.ContratoUtilizadorEntity
 import pt.haconnect.predit.data.local.MunicipioEntity
@@ -113,6 +114,7 @@ class PreditApplication : Application() {
                     garantirRubricas()
                     garantirTabelasIRS()
                     garantirMunicipios()
+                    garantirAbreviaturas()
                 }
             }
         }).build()
@@ -349,6 +351,26 @@ class PreditApplication : Application() {
             "UPDATE aplicacao_rotacao SET validoAte = ? WHERE validoAte IS NULL AND validoDe < ?",
             arrayOf(maisRecente - 1, maisRecente)
         )
+    }
+
+    /**
+     * Corrige abreviaturas gravadas sem acento (pendente 4).
+     *
+     * O chip do calendário desenha a abreviatura, não o nome — com "Ferias" o dia 30 de dezembro
+     * aparecia sem acento enquanto o editor de turnos dizia "Férias". A semente grava "FER", mas
+     * uma base de dados antiga ficou com "Ferias" e o seeder só insere o tipo que falta, por isso
+     * a correção vai por UPDATE, como o rename das rubricas e a flag da conferência. Idempotente:
+     * a linha que já diz "Férias" não volta a ser escrita.
+     */
+    private suspend fun garantirAbreviaturas() {
+        val dao = database.tipoTurnoDao()
+        for (correcao in ABREVIATURAS_A_CORRIGIR) {
+            dao.corrigirAbreviatura(
+                categoria = correcao.categoria,
+                antiga = correcao.antiga,
+                nova = correcao.nova
+            )
+        }
     }
 
     private suspend fun preencherDadosIniciais() {
