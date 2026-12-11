@@ -1,7 +1,7 @@
 {
-  "versionCode": 38,
-  "versionName": "3.0.1",
+  "versionCode": 39,
+  "versionName": "3.0.2",
   "minSdk": 26,
-  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v3.0.1/app-github-release.apk",
-  "changelog": "Correções ao recibo: as várias folhas do mesmo mês no PDF (como o subsídio de férias pago à parte) passam a ser somadas num só recibo; os subsídios de férias e de Natal passam a contar os meses do ano civil, e só as baixas de mais de 30 dias os reduzem; os meses sem tabela salarial já abrem; o código H21 (feriado trabalhado) é reconhecido; e a mensagem da importação desaparece ao mudar de mês."
+  "apkUrl": "https://github.com/halexys-dotcom/Predit/releases/download/v3.0.2/app-github-release.apk",
+  "changelog": "Abreviatura das férias corrigida: o chip do calendário volta a mostrar \"Férias\" com acento, em vez de \"Ferias\". A abreviatura que ficou gravada numa versão antiga passa a ser corrigida ao abrir a app, sem tocar nas abreviaturas que tenhas escrito à mão."
 }
